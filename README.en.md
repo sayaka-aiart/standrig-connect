@@ -8,6 +8,8 @@ This is the **0.1.0 development preview** source release, not a finished install
 
 ## Features
 
+- [Perfect Sync](docs/FACIAL-API.md#perfect-sync-tracking) receives 52 ARKit channels from iFacialMocap and VBridger (VMC).
+
 - [External parameter API](docs/PARAMETER-API.md): discover, temporarily override and clear values over local HTTP.
 - [Audio lip sync](docs/LIPSYNC.md#english): calibrate five vowels from your voice, adjust volume/gate and additional mouth delay.
 - [Expressions, visemes and their external API](docs/FACIAL-API.md#english): select, mix and clear presets authored in StandRig.

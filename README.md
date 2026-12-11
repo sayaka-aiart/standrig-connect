@@ -8,6 +8,8 @@
 
 ## 主な機能
 
+- [Perfect Sync](docs/FACIAL-API.md#perfect-syncのトラッキング)で iFacialMocap と VBridger（VMC）のARKit 52項目を受信。
+
 - [外部パラメータ操作API](docs/PARAMETER-API.md)：一覧取得・一時上書き・解除。ローカルHTTPから操作。
 - [音声リップシンク](docs/LIPSYNC.md)：自分の声で5母音を校正し、音量・無音判定・口の反映遅延を調整。
 - [表情・母音の再生と外部API](docs/FACIAL-API.md)：本体で登録した表情・口形を選択、混合、解除。

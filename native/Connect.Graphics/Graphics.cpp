@@ -73,6 +73,16 @@ extern "C" __declspec(dllexport) HRESULT __cdecl ConnectCreate(HWND window, UINT
     if(FAILED(hr)){delete g;return hr;}
     *result=g;return S_OK;
 }
+static UINT TextureMaxDimension(Graphics* g) {
+    const auto level=g->device->GetFeatureLevel();
+    if(level>=D3D_FEATURE_LEVEL_11_0)return D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+    if(level>=D3D_FEATURE_LEVEL_10_0)return 8192;
+    return level>=D3D_FEATURE_LEVEL_9_3?D3D_FL9_3_REQ_TEXTURE2D_U_OR_V_DIMENSION:D3D_FL9_1_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+}
+extern "C" __declspec(dllexport) HRESULT __cdecl ConnectTextureMaxDimension(Graphics* g,UINT* dimension){
+    if(!g||!dimension)return E_INVALIDARG;
+    *dimension=TextureMaxDimension(g);return S_OK;
+}
 // Keep headroom for render surfaces, effects, the desktop and other applications.
 extern "C" __declspec(dllexport) HRESULT __cdecl ConnectTextureBudget(Graphics* g,UINT64* bytes){
     if(!g||!bytes)return E_INVALIDARG;

@@ -27,10 +27,13 @@ internal static class ParameterApiChecks
 
         var reserve=new TcpListener(IPAddress.Loopback,0);reserve.Start();int port=((IPEndPoint)reserve.LocalEndpoint).Port;reserve.Stop();if(Environment.GetEnvironmentVariable("CONNECT_TEST_FIXED_PORT")=="1")port=22036;
         string folder=Path.Combine(Path.GetTempPath(),"connect-api-test-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);string file=Path.Combine(folder,"session.json");
+        string mappingsPath = Path.Combine(folder, "vmc-mappings.json");
+        var mappings = new VmcMappingStore(mappingsPath);
         try{
-            using(var server=new ParameterHttpServer(state,file,port)){
+            using(var server=new ParameterHttpServer(state,file,port,vmcMappings:mappings,vmcOutputNames:()=>["MouthX"])){
                 using var http=new HttpClient{BaseAddress=new Uri(server.Url),Timeout=TimeSpan.FromSeconds(5)};
                 Check((await http.GetAsync("/api/v1/parameters")).StatusCode==HttpStatusCode.Unauthorized,"HTTP rejects missing token");
+                Check((await http.GetAsync("/api/v1/perfect-sync/mappings")).StatusCode==HttpStatusCode.Unauthorized,"VMC mappings require bearer auth");
                 using var session=JsonDocument.Parse(File.ReadAllText(file));http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",session.RootElement.GetProperty("token").GetString());
                 try{using var duplicate=new ParameterHttpServer(state,file,port);throw new Exception("Duplicate listener accepted");}catch(IOException){}
                 Check(JsonDocument.Parse(File.ReadAllText(file)).RootElement.GetProperty("token").GetString()==session.RootElement.GetProperty("token").GetString(),"occupied port preserves active credentials");
@@ -48,9 +51,43 @@ internal static class ParameterApiChecks
                 Check(await Post("set",new string(' ',32769))==HttpStatusCode.RequestEntityTooLarge,"HTTP bounded payload");
                 Check(await Post("clear",prefix+"\"ids\":[\"X\"]}")==HttpStatusCode.OK&&state.Apply(next,basePose)["X"]==3,"HTTP clear restores live pose");
                 state.Unload(next);Check(await Post("clear",prefix.TrimEnd(',')+"}")==HttpStatusCode.Conflict,"HTTP no model conflict");
+                await CheckVmcApi(http, mappings, mappingsPath);
             }
             Check(!File.Exists(file),"HTTP shutdown removes credentials");
             using var restarted=new ParameterHttpServer(state,file,port);Check(File.Exists(file),"HTTP port restart");
-        }finally{if(File.Exists(file))File.Delete(file);Directory.Delete(folder);}
+        }finally{if(File.Exists(file))File.Delete(file);File.Delete(mappingsPath);Directory.Delete(folder);}
+    }
+
+    private static async Task CheckVmcApi(HttpClient http, VmcMappingStore store, string path)
+    {
+        const string route = "/api/v1/perfect-sync/mappings";
+        static void Expect(bool condition, string message) { if (!condition) throw new Exception(message); }
+        using var initial = JsonDocument.Parse(await http.GetStringAsync(route));
+        string revision = initial.RootElement.GetProperty("revision").GetString()!;
+        Expect(initial.RootElement.GetProperty("receivedOutputs")[0].GetString() == "MouthX", "VMC output discovery missing");
+        async Task<HttpStatusCode> Put(string rev, string entries)
+        {
+            string payload = "{\"revision\":\"" + rev + "\",\"mappings\":" + entries + "}";
+            using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+            using var response = await http.PutAsync(route, content);
+            return response.StatusCode;
+        }
+        const string signed = """[{"outputName":"MouthX","parameterId":"ParamMouthForm","scale":-2,"offset":0.25}]""";
+        Expect(await Put(revision, signed) == HttpStatusCode.OK, "VMC addition failed");
+        var sample = new Dictionary<string,double>(StringComparer.OrdinalIgnoreCase) { ["MOUTHX"] = -.25 };
+        Expect(store.Resolve(sample)?["ParamMouthForm"] == .75 &&
+            new VmcMappingStore(path).Snapshot.Mappings.SequenceEqual(store.Snapshot.Mappings), "VMC edit was not applied and persisted");
+        Expect(await Put(revision, "[]") == HttpStatusCode.Conflict, "VMC stale editor overwrote fresh edits");
+        string next = store.Snapshot.Revision;
+        const string duplicates = """[{"outputName":"MouthX","parameterId":"ParamMouthForm"},{"outputName":"MouthY","parameterId":"ParamMouthForm"}]""";
+        Expect(await Put(next, duplicates) == HttpStatusCode.BadRequest && store.Snapshot.Revision == next,
+            "Invalid mapping changed live settings");
+        const string renamed = """[{"outputName":"MouthXNew","parameterId":"ParamMouthForm"}]""";
+        Expect(await Put(next, renamed) == HttpStatusCode.OK && store.Resolve(sample) == null &&
+            store.Resolve(new Dictionary<string,double> { ["MouthXNew"] = -.25 })?["ParamMouthForm"] == -.25,
+            "Renaming retained an old routing or lost defaults");
+        Expect(await Put(store.Snapshot.Revision, "[]") == HttpStatusCode.OK &&
+            new VmcMappingStore(path).Snapshot.Mappings.Count == 0, "VMC removal was not persisted");
+        Console.WriteLine("PASS VMC API discovery, authorized additions, renames, removal, validation, CAS, persistence and signed mapping");
     }
 }

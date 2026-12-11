@@ -84,6 +84,7 @@ internal sealed class ModelRenderPipeline : IFramePipeline
             }
             if(reasons.Count>0)throw new NotSupportedException("Native renderer unsupported features: "+string.Join(", ",reasons.Take(12)));
             using var metadata=JsonDocument.Parse(evaluator.Load(json));
+            tracking?.ConfigurePerfectSync(metadata.RootElement.GetProperty("parameters"));
             if(initialTrackingProfile!=null)tracking?.LoadProfile(initialTrackingProfile);else if(autoTracking)tracking?.LoadProfile(DefaultTracking.CreateForModel(metadata.RootElement));
             foreach(var p in metadata.RootElement.GetProperty("parameters").EnumerateArray())values[p.GetProperty("id").GetString()!]=p.GetProperty("default").GetDouble();
             foreach(var p in metadata.RootElement.GetProperty("parameters").EnumerateArray())ranges[p.GetProperty("id").GetString()!]=(p.GetProperty("min").GetDouble(),p.GetProperty("max").GetDouble());
@@ -96,7 +97,9 @@ internal sealed class ModelRenderPipeline : IFramePipeline
             if(required.Count==0)throw new NotSupportedException("No image meshes to render");
             Marshal.ThrowExceptionForHR(ConnectCreate(window,(uint)view.Width,(uint)view.Height,out device));
             Marshal.ThrowExceptionForHR(ConnectTextureBudget(device,out ulong nativeBudget));
+            Marshal.ThrowExceptionForHR(ConnectTextureMaxDimension(device,out uint maxTextureDimension));
             long textureBudget=checked((long)nativeBudget);
+            const long maxDecodedTextureBytes=64L*1024*1024;
             long textureBytes=0;
             long effectPixels=0;
             var effectParts=modelRoot.GetProperty("parts").EnumerateArray().Where(p=>new[]{"tint","alphaReveal","contourShade"}.Any(key=>p.TryGetProperty(key,out var v)&&v.ValueKind!=JsonValueKind.Null)).ToArray();
@@ -108,8 +111,14 @@ internal sealed class ModelRenderPipeline : IFramePipeline
                 const string prefix="data:image/png;base64,";
                 if(!src.StartsWith(prefix,StringComparison.Ordinal))throw new NotSupportedException("Embed PNG asset before native rendering: "+id);
                 int width=asset.GetProperty("width").GetInt32(),height=asset.GetProperty("height").GetInt32();
-                if(width<=0||height<=0||width>4096||height>4096||(textureBytes+=(long)width*height*4)>textureBudget)throw new InvalidOperationException($"Texture size/budget exceeded ({textureBytes/1048576} MiB required, {textureBudget/1048576} MiB available)");
-                using var stream=new MemoryStream(ModelDocument.PngBytes(asset,forRendering:true));
+                if(width<=0||height<=0||width>maxTextureDimension||height>maxTextureDimension)
+                    throw new InvalidOperationException($"Texture {id} ({width}×{height}px) exceeds the GPU texture dimension limit of {maxTextureDimension}px");
+                long decodedBytes=(long)width*height*4;
+                if(decodedBytes>maxDecodedTextureBytes)
+                    throw new InvalidOperationException($"Texture {id} ({width}×{height}px) exceeds the 64 MiB decoded image limit");
+                if((textureBytes+=decodedBytes)>textureBudget)
+                    throw new InvalidOperationException($"GPU texture budget exceeded ({textureBytes/1048576} MiB required, {textureBudget/1048576} MiB available)");
+                using var stream=new MemoryStream(ModelDocument.PngBytes(asset,forRendering:true,maxTextureDimension:checked((int)maxTextureDimension)));
                 using var source=Image.FromStream(stream,true,true);
                 if(source.Width!=width||source.Height!=height)throw new InvalidOperationException("Asset dimensions disagree: "+id);
                 using var bitmap=new Bitmap(width,height,PixelFormat.Format32bppArgb);
@@ -245,6 +254,7 @@ internal sealed class ModelRenderPipeline : IFramePipeline
     [DllImport("Connect.Graphics",CallingConvention=CallingConvention.Cdecl)] private static extern int ConnectResize(nint device,uint width,uint height);
     [DllImport("Connect.Graphics",CallingConvention=CallingConvention.Cdecl)] private static extern int ConnectCreate(nint hwnd,uint width,uint height,out nint device);
     [DllImport("Connect.Graphics",CallingConvention=CallingConvention.Cdecl)] private static extern int ConnectTextureBudget(nint device,out ulong bytes);
+    [DllImport("Connect.Graphics",CallingConvention=CallingConvention.Cdecl)] private static extern int ConnectTextureMaxDimension(nint device,out uint dimension);
     [DllImport("Connect.Graphics",CallingConvention=CallingConvention.Cdecl)] private static extern int ConnectUploadTexture(nint device,uint width,uint height,byte[] bytes,uint length,out uint texture);
     [DllImport("Connect.Graphics",CallingConvention=CallingConvention.Cdecl)] private static extern int ConnectUpdateTexture(nint device,uint texture,byte[] bytes,uint length);
     [DllImport("Connect.Graphics",CallingConvention=CallingConvention.Cdecl)] private static extern int ConnectSpoutFrame(nint device,bool enabled);

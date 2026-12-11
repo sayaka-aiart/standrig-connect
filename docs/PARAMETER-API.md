@@ -13,6 +13,7 @@ Read `%LOCALAPPDATA%\StandRigConnect\api-session.json`. It contains `apiVersion:
 | GET | `/api/v1/parameters` | Model session, parameter IDs/min/max/default, latest renderer input and active overrides |
 | POST | `/api/v1/parameters/set` | Atomically set temporary parameter overrides |
 | POST | `/api/v1/parameters/clear` | Clear selected overrides, or all overrides |
+| GET / PUT | `/api/v1/perfect-sync/mappings` | Discover, add, edit, or remove [VMC output mappings](FACIAL-API.md#vmc割り当てをhttp-apiで操作する) |
 
 The GET result uses `modelSession`, `parameters`, `inputValues`, `overrides`. With no model loaded, modelSession is null and the collections are empty. inputValues are the most recent renderer input before physics, not a rendered-image confirmation. Expired overrides can disappear from GET before the next render tick updates inputValues.
 
