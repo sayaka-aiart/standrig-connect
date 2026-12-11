@@ -44,7 +44,9 @@ float4 ps(P p):SV_TARGET{return colored(tex.Sample(samp,p.uv))*p.opacity;}
     return g->device->CreateVertexShader(vs->GetBufferPointer(),vs->GetBufferSize(),nullptr,&g->vertexShader);
 }
 extern "C" __declspec(dllexport) HRESULT __cdecl ConnectUploadTexture(Graphics* g,UINT width,UINT height,const BYTE* bytes,UINT length,UINT* id) {
-    if(!g||!bytes||!id||!width||!height||width>4096||height>4096||length!=width*height*4||g->textures.size()>=1024)return E_INVALIDARG;
+    if(!g||!bytes||!id||!width||!height||g->textures.size()>=1024)return E_INVALIDARG;
+    const UINT maxDimension=TextureMaxDimension(g);
+    if(width>maxDimension||height>maxDimension||length!=4ull*width*height)return E_INVALIDARG;
     D3D11_TEXTURE2D_DESC d={};d.Width=width;d.Height=height;d.MipLevels=1;d.ArraySize=1;d.Format=DXGI_FORMAT_B8G8R8A8_UNORM;d.SampleDesc.Count=1;d.Usage=D3D11_USAGE_DEFAULT;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
     D3D11_SUBRESOURCE_DATA data={};data.pSysMem=bytes;data.SysMemPitch=width*4;
     ComPtr<ID3D11Texture2D> texture;HRESULT hr=g->device->CreateTexture2D(&d,&data,&texture);if(FAILED(hr))return hr;

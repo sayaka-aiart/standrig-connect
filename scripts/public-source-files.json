@@ -674,5 +674,37 @@
   {
     "source": "scripts/evaluation/test-rig-features.mjs",
     "target": "scripts/evaluation/test-rig-features.mjs"
+  },
+  {
+    "source": "native/Connect.Core/PerfectSyncFrame.cs",
+    "target": "native/Connect.Core/PerfectSyncFrame.cs"
+  },
+  {
+    "source": "native/Connect.Core/PerfectSyncProtocol.cs",
+    "target": "native/Connect.Core/PerfectSyncProtocol.cs"
+  },
+  {
+    "source": "native/Connect.Core/PerfectSyncReceiver.cs",
+    "target": "native/Connect.Core/PerfectSyncReceiver.cs"
+  },
+  {
+    "source": "native/Connect.Desktop/PerfectSyncPanel.cs",
+    "target": "native/Connect.Desktop/PerfectSyncPanel.cs"
+  },
+  {
+    "source": "native/Connect.Tests/PerfectSyncChecks.cs",
+    "target": "native/Connect.Tests/PerfectSyncChecks.cs"
+  },
+  {
+    "source": "native/Connect.Evaluation.Tests/PerfectSyncPlaybackChecks.cs",
+    "target": "native/Connect.Evaluation.Tests/PerfectSyncPlaybackChecks.cs"
+  },
+  {
+    "source": "native/Connect.Core/VmcMappingStore.cs",
+    "target": "native/Connect.Core/VmcMappingStore.cs"
+  },
+  {
+    "source": "native/Connect.Desktop/VmcMappingsDialog.cs",
+    "target": "native/Connect.Desktop/VmcMappingsDialog.cs"
   }
 ]

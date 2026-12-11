@@ -14,13 +14,18 @@ public sealed class ParameterHttpServer : IDisposable
     private readonly CancellationTokenSource stop=new();
     private readonly ParameterControl control;
     private readonly FacialControl? facial;
+    private const string VmcMappingRoute = "/api/v1/perfect-sync/mappings";
+    private readonly VmcMappingStore? vmcMappings;
+    private readonly Func<string[]>? vmcOutputNames;
     private readonly string token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private readonly string sessionFile,sessionContent;
     private static readonly JsonSerializerOptions Json=new(){PropertyNamingPolicy=JsonNamingPolicy.CamelCase};
     public string Url {get;}
-    public ParameterHttpServer(ParameterControl control,string sessionFile,int port=22036,FacialControl? facial=null)
+    public ParameterHttpServer(ParameterControl control,string sessionFile,int port=22036,FacialControl? facial=null,
+        VmcMappingStore? vmcMappings=null,Func<string[]>? vmcOutputNames=null)
     {
         this.control=control;this.sessionFile=sessionFile;this.facial=facial;
+        this.vmcMappings=vmcMappings;this.vmcOutputNames=vmcOutputNames;
         if(port<1||port>65535)throw new ArgumentOutOfRangeException(nameof(port));
         Url=$"http://127.0.0.1:{port}";
         var builder=WebApplication.CreateSlimBuilder(new WebApplicationOptions{Args=Array.Empty<string>()});
@@ -49,13 +54,42 @@ public sealed class ParameterHttpServer : IDisposable
             string route=request.Path.Value??"";
             if(request.Method=="GET"&&route=="/api/v1/parameters"){await Reply(c,200,control.Snapshot());return;}
             if(request.Method=="GET"&&route=="/api/v1/facial"&&facial!=null){await Reply(c,200,facial.Snapshot());return;}
-            if(request.Method!="POST"||route is not ("/api/v1/parameters/set" or "/api/v1/parameters/clear" or "/api/v1/facial")||route=="/api/v1/facial"&&facial==null){await Reply(c,404,new{error="Unknown route or method"});return;}
+            bool vmcRoute = route == VmcMappingRoute && vmcMappings != null;
+            if (vmcRoute && request.Method == "GET")
+            {
+                await Reply(c, 200, VmcResponse(vmcMappings!.Snapshot));
+                return;
+            }
+            if (!(vmcRoute && request.Method == "PUT") &&
+                (request.Method!="POST"||route is not ("/api/v1/parameters/set" or "/api/v1/parameters/clear" or "/api/v1/facial")||route=="/api/v1/facial"&&facial==null))
+            {await Reply(c,404,new{error="Unknown route or method"});return;}
             if(request.ContentType?.Split(';')[0].Trim()!="application/json"){await Reply(c,415,new{error="application/json required"});return;}
             if(request.ContentLength>32768){await Reply(c,413,new{error="Body exceeds 32 KiB"});return;}
             using var deadline=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);deadline.CancelAfter(TimeSpan.FromSeconds(2));
             using var bytes=new MemoryStream();var buffer=new byte[4096];
             while(true){int n=await request.Body.ReadAsync(buffer,deadline.Token);if(n==0)break;if(bytes.Length+n>32768){await Reply(c,413,new{error="Body exceeds 32 KiB"});return;}bytes.Write(buffer,0,n);}
             using var doc=JsonDocument.Parse(bytes.ToArray(),new JsonDocumentOptions{MaxDepth=8});var root=doc.RootElement;
+            if (vmcRoute)
+            {
+                Fields(root, "revision", "mappings");
+                string revision = root.GetProperty("revision").GetString() ?? throw new ArgumentException("revision required");
+                var mappings = root.GetProperty("mappings");
+                if (mappings.ValueKind != JsonValueKind.Array || mappings.GetArrayLength() > VmcMappingStore.MaxMappings)
+                    throw new ArgumentException("Invalid VMC mapping list");
+                var entries = new List<VmcOutputMapping>(mappings.GetArrayLength());
+                foreach (var row in mappings.EnumerateArray())
+                {
+                    Fields(row, "outputName", "parameterId", "scale", "offset");
+                    entries.Add(new(row.GetProperty("outputName").GetString()!, row.GetProperty("parameterId").GetString()!,
+                        row.TryGetProperty("scale", out var scale) ? scale.GetDouble() : 1,
+                        row.TryGetProperty("offset", out var offset) ? offset.GetDouble() : 0));
+                }
+                try { response = VmcResponse(vmcMappings!.Replace(revision, entries)); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                { code = 500; response = new { error = "VMC mappings could not be saved", detail = e.Message }; }
+                await Reply(c, code, response);
+                return;
+            }
             if(route=="/api/v1/facial"){
                 Fields(root,"modelSession","command");
                 string session=root.GetProperty("modelSession").GetString()??throw new ArgumentException("modelSession required");
@@ -81,6 +115,13 @@ public sealed class ParameterHttpServer : IDisposable
         catch(Exception e) when(e is InvalidOperationException or ArgumentException or JsonException or KeyNotFoundException or FormatException or OverflowException){code=400;response=new{error="Invalid request",detail=e.Message};}
         await Reply(c,code,response);
     }
+    private object VmcResponse(VmcMappingSnapshot snapshot) => new
+    {
+        snapshot.Revision,
+        snapshot.Mappings,
+        ReceivedOutputs = vmcOutputNames?.Invoke() ?? Array.Empty<string>()
+    };
+
     private static async Task Reply(HttpContext c,int status,object body)
     {
         if(status==413||status==408)c.Response.Headers["Connection"]="close";

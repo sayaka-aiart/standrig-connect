@@ -243,7 +243,11 @@ internal sealed partial class MainWindow : Form
     internal MainWindow(bool testing)
     {
         this.testing = testing;
-        cameraCapture.InputReceived+=(sequence,inputs)=>Volatile.Read(ref Tracking)?.Submit(sequence,inputs);
+        vmcMappings = new VmcMappingStore(testing ? null : VmcMappingsPath);
+        cameraCapture.InputReceived+=(_,inputs)=>{
+            lock (faceInputGate)
+                if (perfectSyncReceiver == null) Volatile.Read(ref Tracking)?.SubmitCamera(inputs);
+        };
         Text = "StandRig Connect — Native Preview"; ClientSize = new Size(600, 430); MinimumSize=new Size(600,400);
         ShowInTaskbar = !testing;
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll=true, Padding = new Padding(20) };
@@ -413,6 +417,7 @@ internal sealed partial class MainWindow : Form
         outputControls.Controls.AddRange(new Control[]{showOutput,CreateOutputSettingsButton(),spout,stop});
         spoutState.MaximumSize=new Size(520,0);
         Page("配信",Help("カメラ・トラッキング"),cameraRow,cameraState,captureRow,captureState,trackingControls,trackingState,Help("OBSへの出力"),outputControls,spoutState,Help("Spout2: OBSのSpout2ソースで StandRig Connect を選択。出力画面は非表示でも送信できます。\nゲームキャプチャ: Output — Model を選び透過を許可。出力画面を表示しておきます。"));
+        Page("Perfect Sync",CreatePerfectSyncControls());
         Page("モーション",idleControls,Help("待機は小さな動きです。目・口は操作せず、トラッキングへ微動を加算します。呼吸リグがないモデルでは足元を基準に小さく縦へ伸縮します。"),demo,motionControls,motionState,transport,Help("モーションで指定した項目を優先します。一時停止は姿勢保持、停止で通常入力へ戻ります。"));
         Page("表情・母音",CreateFacialControls());
         Page("リップシンク",CreateLipSyncControls());
@@ -420,9 +425,9 @@ internal sealed partial class MainWindow : Form
         if(!testing){
             string sessionFile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"StandRigConnect","api-session.json");
             string apiStatus;
-            try{parameterServer=new ParameterHttpServer(parameterControl,sessionFile,facial:Facial);apiStatus="パラメータ・表情API: "+parameterServer.Url+"\n認証ファイル: "+sessionFile;}
+            try{parameterServer=new ParameterHttpServer(parameterControl,sessionFile,facial:Facial,vmcMappings:vmcMappings,vmcOutputNames:GetVmcOutputNames);apiStatus="パラメータ・表情・VMC割り当てAPI: "+parameterServer.Url+"\n認証ファイル: "+sessionFile;}
             catch(Exception ex){apiStatus="外部API起動失敗: "+ex.Message;}
-            Page("API",Help(apiStatus),Help("外部入力は指定項目のみを上書きし、期限切れ・解除で通常入力へ戻ります。認証ファイルは共有しないでください。表情・母音は選択・解除するまで継続。手順: docs/PARAMETER-API.md / docs/FACIAL-API.md"));
+            Page("API",Help(apiStatus),Help("外部入力は指定項目のみを上書きし、期限切れ・解除で通常入力へ戻ります。認証ファイルは共有しないでください。表情・母音は選択・解除するまで継続。手順: docs/PARAMETER-API.md / docs/FACIAL-API.md（VMC出力の割り当ても含む）"));
         }
         panel.Dispose();Controls.Add(tabs);Controls.Add(diagnostics);MainMenuStrip=diagnostics;diagnostics.Enabled=!testing;
         var menu = new ContextMenuStrip(); menu.Items.Add("操作画面を表示", null, (_, _) => { Show(); WindowState = FormWindowState.Normal; Activate(); });
@@ -437,7 +442,7 @@ internal sealed partial class MainWindow : Form
             transport.Enabled=motionControls.Enabled;
             trackingControls.Enabled=Tracking!=null&&Engine.Status.Running;
             var t=Tracking?.State;
-            trackingState.Text=$"トラッキング: {(t?.Active==true?"入力反映中":t?.Loaded==true?"入力待ち":"設定未読込")} / カメラ開始・顔認識・有効化でモデルへ反映\n{t?.Error??""}";
+            trackingState.Text=$"トラッキング: {(t?.Active==true?"入力反映中":t?.Loaded==true?"入力待ち":"設定未読込")} / 配信またはPerfect Syncで入力を開始\n{t?.Error??""}";
             var m=Motion?.State;
             var motionText=m==null?"モーション: モデル描画を開始してください":$"モーション: {m.Name??"未読込"} / {m.Time:F2} / {m.Duration:F2}秒 / {(m.Running?"再生中":m.Active?"姿勢保持":"停止")} / {m.Speed:F2}倍 / ループ{(m.Loop?"ON":"OFF")}";
             if(!string.IsNullOrEmpty(m?.Error))motionText+="\n"+m.Error;
@@ -487,7 +492,7 @@ internal sealed partial class MainWindow : Form
         Volatile.Write(ref loadedModelJson,null);
         Volatile.Write(ref mode,"モデル描画準備中");
         var playback=new MotionPlayback();Motion=playback;
-        var tracking=new TrackingPlayback();Tracking=tracking;resetTrackingSliders?.Invoke();trackingOn.Checked=!testing;tracking.SetEnabled(!testing);
+        var tracking=new TrackingPlayback(resolveVmc:vmcMappings.Resolve);Tracking=tracking;resetTrackingSliders?.Invoke();trackingOn.Checked=!testing;tracking.SetEnabled(!testing);
         if(controls!=null){restoreTrackingControls?.Invoke(controls);trackingOn.Checked=controls.Enabled;tracking.SetEnabled(controls.Enabled);}
         Engine.Start(()=>new ModelRenderPipeline(path,window,()=>Volatile.Read(ref presentationEnabled)==1,text=>Volatile.Write(ref mode,text),capture,physics,benchmarkMotion,()=>Volatile.Read(ref demoEnabled)==1,playback,tracking,()=>Volatile.Read(ref spoutEnabled)==1,autoTracking:!testing,modelJson:modelJson,initialTrackingProfile:initialTrackingProfile,modelReady:json=>Volatile.Write(ref loadedModelJson,json),idlePreset:()=> (IdlePreset)Volatile.Read(ref idlePreset),parameterControl:parameterControl,outputView:()=>Volatile.Read(ref outputView),facialControl:Facial,lipSync:LipSync));
     }
@@ -511,7 +516,7 @@ internal sealed partial class MainWindow : Form
     }
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { FlushOutputSettings();outputSaveTimer?.Dispose();outputSettings?.Dispose();parameterServer?.Dispose(); audioInput?.Dispose();lipSyncSettingsWindow?.Dispose();refresh.Dispose(); tray.Dispose(); cameraCapture.Dispose();Engine.Dispose(); trackingSettings?.Dispose(); output?.Dispose(); }
+        if (disposing) { StopPerfectSync();FlushOutputSettings();outputSaveTimer?.Dispose();outputSettings?.Dispose();parameterServer?.Dispose(); audioInput?.Dispose();lipSyncSettingsWindow?.Dispose();refresh.Dispose(); tray.Dispose(); cameraCapture.Dispose();Engine.Dispose(); trackingSettings?.Dispose(); output?.Dispose(); }
         base.Dispose(disposing);
     }
 }

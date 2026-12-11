@@ -48,7 +48,7 @@ public static class ModelDocument
             }writer.WriteEndObject();
         });
     }
-    public static byte[] PngBytes(JsonElement asset,string? directory=null,bool forRendering=false){
+    public static byte[] PngBytes(JsonElement asset,string? directory=null,bool forRendering=false,int maxTextureDimension=4096){
         string src=asset.GetProperty("src").GetString()??"";byte[] bytes;
         if(src.StartsWith(PngPrefix,StringComparison.Ordinal)){
             if(src.Length-PngPrefix.Length>((long)MaxPngBytes+2)/3*4)throw new InvalidDataException("PNG exceeds asset limit");
@@ -68,7 +68,8 @@ public static class ModelDocument
         }
         if(bytes.Length>MaxPngBytes||bytes.Length<24||!bytes.AsSpan(0,8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}))throw new InvalidDataException("Invalid PNG asset");
         uint width=BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(16,4)),height=BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(20,4));
-        if(width==0||height==0||forRendering&&(width>4096||height>4096)||asset.TryGetProperty("width",out var w)&&w.GetDouble()!=width||asset.TryGetProperty("height",out var h)&&h.GetDouble()!=height)throw new InvalidDataException("PNG dimensions disagree or exceed the rendering limit");
+        if(width==0||height==0||asset.TryGetProperty("width",out var w)&&w.GetDouble()!=width||asset.TryGetProperty("height",out var h)&&h.GetDouble()!=height)throw new InvalidDataException("PNG dimensions disagree with the asset metadata");
+        if(forRendering&&(width>maxTextureDimension||height>maxTextureDimension))throw new InvalidDataException($"PNG exceeds the {maxTextureDimension}px texture dimension limit");
         if(asset.TryGetProperty("sha256",out var hash)&&hash.ValueKind!=JsonValueKind.Null){
             string actual=Convert.ToHexString(SHA256.HashData(bytes));if(hash.ValueKind!=JsonValueKind.String||!string.Equals(hash.GetString(),actual,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("PNG hash mismatch");
         }

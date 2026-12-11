@@ -12,8 +12,9 @@ External PNG references resolve beneath the selected model's directory. Local
 `/assets/...` references also resolve there. Traversal, remote URLs, UNC paths
 and links below that directory are rejected. PNG signatures, dimensions and
 optional SHA-256 are checked. Each PNG is limited to 96MiB; the model including
-imported PNGs is limited to 384MiB (UTF-8 bytes). Hidden source images can exceed
-4096px, but images used for rendering retain that per-side limit. Unsupported
+imported PNGs is limited to 384MiB (UTF-8 bytes). Rendered images use the GPU's
+Direct3D texture dimension limit, a 64MiB limit per decoded BGRA texture, and a
+separate total GPU texture budget. Image effects retain their 4096px per-side limit. Unsupported
 blend modes on visible parts are rejected; statically hidden PSD layers do not
 prevent loading. This is not a claim of pixel-identical rendering with StandRig.
 
