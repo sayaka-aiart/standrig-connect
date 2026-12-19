@@ -1,10 +1,10 @@
 # StandRig Connect
 
-**A Windows tracking and streaming app** · [日本語](README.md)
+[**Download v0.3.0 for Windows**](https://github.com/sayaka-aiart/standrig-connect/releases/tag/v0.3.0) · **A Windows tracking and streaming app** · [日本語](README.md)
 
 Animate models made in [StandRig](https://github.com/sayaka-aiart/StandRig) with a camera and send output to OBS. Once you export a `.srig` model with embedded images, Connect can play it without running StandRig, a browser or Python. Model evaluation uses embedded V8 internally.
 
-This is the **0.1.0 development preview** source release, not a finished installer.
+[Set up the Windows ZIP](#using-the-windows-zip) · [Build from source](#build-and-run)
 
 ## Features
 
@@ -29,9 +29,9 @@ Optional upper-body tracking estimates shoulder yaw and roll. Body pitch uses sh
 
 Connect contains its own receiver implementations based on the published iFacialMocap UDP and VMC protocols. Obtain iFacialMocap and VBridger separately and follow the terms of the apps you use. [iFacialMocap developer specification](https://www.ifacialmocap.com/for-developer/) · [iFacialMocap terms FAQ](https://www.ifacialmocap.com/q-a/) · [VBridger EULA](https://store.steampowered.com//eula/1898830_eula_0) · [VMC Protocol](https://protocol.vmc.info/english)
 
-## Binary ZIP candidate
+## Using the Windows ZIP
 
-The prebuilt ZIP is currently a locally tested candidate; it has not been published as a GitHub Release. If you have the candidate, extract the entire ZIP and:
+Download `StandRig-Connect-0.3.0-win-x64.zip` from [GitHub Releases](https://github.com/sayaka-aiart/standrig-connect/releases/tag/v0.3.0) and extract the entire archive into a writable folder.
 
 1. Install Microsoft's .NET 8 Desktop Runtime and ASP.NET Core 8 Runtime, both x64.
 2. Run `Setup-Runtime.cmd` for playback, or `Setup-Tracking.cmd` for camera tracking. The latter installs V8 plus face and upper-body inference.

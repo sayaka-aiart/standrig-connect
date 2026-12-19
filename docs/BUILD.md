@@ -83,8 +83,8 @@ Core checks cover lifecycle and idle bounds/continuity. Numeric tests do not pro
 
 If Git reports a local certificate-store error on Windows, retry with `git -c http.sslBackend=schannel clone ...`; do not disable certificate verification.
 
-## Local binary candidate
+## Building the Windows ZIP
 
 Run `powershell -NoProfile -File scripts/package-native.ps1 -Destination reports/connect-candidate -WithSpout` after Spout setup. Use a new destination. Packaging defaults to `Microsoft.VisualStudio.Product.Community`; `-VisualStudioProduct` can select another licensed edition. This records toolchain metadata and uses the release static CRT (`/MT`). It does not grant or verify license rights.
 
-The ZIP excludes native V8 and inference files; see [PORTABLE.md](PORTABLE.md) for first-run setup and [BINARY-NOTICES.md](BINARY-NOTICES.md) for notices. `releaseApproved=false` means candidate packaging is not publication approval.
+The ZIP excludes native V8 and inference files; see [PORTABLE.md](PORTABLE.md) for first-run setup and [BINARY-NOTICES.md](BINARY-NOTICES.md) for notices. Local packages default to `releaseApproved=false`. For an approved publication, run the same command with `-ApprovedRelease` in a clean checkout of the selected commit. The flag records the publisher’s decision in `BUILD-INFO.json`. Third-party terms still apply.

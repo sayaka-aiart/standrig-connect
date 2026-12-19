@@ -1,4 +1,4 @@
-param([string]$Destination, [switch]$WithSpout, [string]$VisualStudioProduct = "Microsoft.VisualStudio.Product.Community")
+param([string]$Destination, [switch]$WithSpout, [string]$VisualStudioProduct = "Microsoft.VisualStudio.Product.Community", [switch]$ApprovedRelease)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if(!$Destination){throw 'Specify a new -Destination directory'}
@@ -34,10 +34,13 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'setup-native-inference.ps1') -D
 Copy-Item -LiteralPath (Join-Path $root 'scripts/release/Setup-Tracking.cmd') -Destination $dest
 Copy-Item -LiteralPath (Join-Path $root 'docs/PORTABLE.md') -Destination (Join-Path $dest 'START-HERE.md')
 Copy-Item -LiteralPath (Join-Path $root 'docs/UPPER-BODY.md') -Destination $dest
+$version=(Get-Item -LiteralPath (Join-Path $dest 'Connect.Desktop.exe')).VersionInfo.ProductVersion
+if($version -ne (Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version){throw 'Connect executable and package versions differ'}
 $source=& git -C $root rev-parse HEAD
 $dirty=[bool](& git -C $root status --porcelain)
+if($ApprovedRelease -and ($LASTEXITCODE -ne 0 -or !$source -or $dirty)){throw 'Use a clean checkout of the selected release commit'}
 $toolchain=Get-Content (Join-Path $root "native/artifacts/TOOLCHAIN.json") -Raw | ConvertFrom-Json
-@{toolchain=$toolchain;sourceCommit=$source;workingTreeModified=$dirty;frameworkDependent=$true;spout=[bool]$WithSpout;inferenceBundled=$false;nativeV8Bundled=$false;releaseApproved=$false} | ConvertTo-Json | Set-Content (Join-Path $dest 'BUILD-INFO.json')
+@{version=$version;toolchain=$toolchain;sourceCommit=$source;workingTreeModified=$dirty;frameworkDependent=$true;spout=[bool]$WithSpout;inferenceBundled=$false;nativeV8Bundled=$false;releaseApproved=[bool]$ApprovedRelease} | ConvertTo-Json | Set-Content (Join-Path $dest 'BUILD-INFO.json')
 $hashes=[ordered]@{}
 foreach($file in Get-ChildItem -LiteralPath $dest -Recurse -File | Sort-Object FullName){
     $relative=$file.FullName.Substring($dest.TrimEnd('\').Length+1).Replace('\','/')
@@ -45,4 +48,4 @@ foreach($file in Get-ChildItem -LiteralPath $dest -Recurse -File | Sort-Object F
 }
 $hashes | ConvertTo-Json | Set-Content (Join-Path $dest 'SHA256SUMS.json')
 Compress-Archive -LiteralPath $dest -DestinationPath ($dest+'.zip')
-Write-Output "Candidate package: $dest.zip"
+Write-Output "ZIP: $dest.zip"

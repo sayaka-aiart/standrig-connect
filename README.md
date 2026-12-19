@@ -1,10 +1,10 @@
 # StandRig Connect
 
-**トラッキング・配信用Windowsアプリ** · [English](README.en.md)
+[**v0.3.0 Windows版ZIPを入手**](https://github.com/sayaka-aiart/standrig-connect/releases/tag/v0.3.0) · **トラッキング・配信用Windowsアプリ** · [English](README.en.md)
 
 [StandRig](https://github.com/sayaka-aiart/StandRig)で作ったモデルを、カメラで動かしてOBSへ出力します。画像込みモデル（.srig）を書き出した後は、StandRig本体・ブラウザ・Pythonの起動は不要です。内部のモデル評価には組み込みV8を使用します。
 
-現在は **0.1.0 開発プレビューのソース公開版**です。完成済みのインストーラーではありません。
+[Windows版のセットアップ](#配布zipについて) · [ソースからビルド](#ビルド起動)
 
 ## 主な機能
 
@@ -31,7 +31,7 @@ Connectには、iFacialMocapの公開UDP仕様とVMC Protocolに基づく独自�
 
 ## 配布ZIPについて
 
-ビルド済みZIPは現在ローカルで検証中の候補版で、GitHub Releaseにはまだ公開していません。候補ZIPを利用する場合は、全体を展開して次の手順で準備します。
+[GitHub Releases](https://github.com/sayaka-aiart/standrig-connect/releases/tag/v0.3.0) の `StandRig-Connect-0.3.0-win-x64.zip` をダウンロードし、書き込み可能なフォルダーにすべて展開します。
 
 1. Microsoft公式の.NET 8 Desktop RuntimeとASP.NET Core 8 Runtime（両方x64）を導入します。
 2. 再生のみなら `Setup-Runtime.cmd`、カメラ追従も使うなら `Setup-Tracking.cmd` を実行します。後者はV8と顔・上半身推論をまとめて導入します。
