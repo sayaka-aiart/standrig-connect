@@ -37,7 +37,7 @@ The original source commit and generated hash are recorded in scripts/evaluation
 npm ci
 # Use a separate checkout. Do not reuse a working model project.
 git clone https://github.com/sayaka-aiart/StandRig.git workspace/standrig-source
-git -C workspace/standrig-source checkout --detach d47a7f9bb68287e66d8facf318241dd6fe85a068
+git -C workspace/standrig-source checkout --detach 331ba5c708fad31c47245c9cf1200dd2766d51d4
 node scripts/build-evaluator.mjs workspace/standrig-source
 ```
 
@@ -50,6 +50,38 @@ an optional `onStage` diagnostic callback. The generated native callback binds
 diagnostic snapshots during playback. Evaluator builds execute a synthetic
 authored mesh through both diagnostic evaluation and the native render packet
 before writing provenance; compilation alone does not catch missing bindings.
+
+## Compare vertex deformation in JavaScript and Rust
+
+Connect caches grid indexes per model and shares key searches across control points within each frame.
+The standard evaluator uses JavaScript with 64-bit floating-point arrays for
+linear shared warp channels and additive ArtMesh blend shapes. Channels with
+custom curves, replacement shapes and duplicate vertex offsets retain the
+original sampler where needed. Loading another model discards the cached data.
+
+For an optional comparison, first regenerate the standard evaluator above.
+Install the Rust WebAssembly target with rustup, then run these commands from
+the repository root with a local model that uses the relevant deformations.
+
+```powershell
+rustup toolchain install 1.93.1 --profile minimal --target wasm32-unknown-unknown
+$env:RUSTUP_TOOLCHAIN = '1.93.1'
+node scripts/build-evaluator.mjs workspace/standrig-source --rust-vertices
+node scripts/evaluation/test-spatial-playback.mjs --rust-vertices
+dotnet run --project native/Connect.Evaluation.Tests -c Release -- --vertex-benchmark path/to/model.srig
+```
+
+The experimental build embeds two Rust functions in an evaluator under
+`reports/vertex-rust/`. The desktop bundle stays unchanged. Both builds run
+in embedded V8 with the same inputs and physics. The benchmark drives available
+head, body and mouth parameters or the synthetic X and Y axes. It alternates
+the execution order, compares metadata, XYUV bytes and index buffers for all
+301 frames, and excludes the first 30 from timings. Times cover frame evaluation
+and buffer readback. Use the desktop render benchmark to measure drawing speed.
+
+通常の再生やビルドにはRustは不要です。上記の比較では、選択したモデルの共有ワープと
+表情による頂点変形を同じ入力で計算します。Rust版は比較用のフォルダーにだけ出力されます。
+実際の描画速度はデスクトップ版で別途確認してください。
 
 ## Tests
 

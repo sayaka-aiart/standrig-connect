@@ -368,6 +368,22 @@
     "target": "native/Connect.Tests/Program.cs"
   },
   {
+    "source": "scripts/evaluation/linear-controls.ts",
+    "target": "scripts/evaluation/linear-controls.ts"
+  },
+  {
+    "source": "scripts/evaluation/prepared-blends.ts",
+    "target": "scripts/evaluation/prepared-blends.ts"
+  },
+  {
+    "source": "scripts/evaluation/vertex-kernel.ts",
+    "target": "scripts/evaluation/vertex-kernel.ts"
+  },
+  {
+    "source": "scripts/evaluation/vertex-kernel.rs",
+    "target": "scripts/evaluation/vertex-kernel.rs"
+  },
+  {
     "source": "scripts/evaluation/entry.ts",
     "target": "scripts/evaluation/entry.ts"
   },
@@ -538,6 +554,10 @@
   {
     "source": "native/Connect.Desktop/FacialRenderChecks.cs",
     "target": "native/Connect.Desktop/FacialRenderChecks.cs"
+  },
+  {
+    "source": "native/Connect.Evaluation.Tests/VertexBenchmark.cs",
+    "target": "native/Connect.Evaluation.Tests/VertexBenchmark.cs"
   },
   {
     "source": "native/Connect.Evaluation.Tests/FacialChecks.cs",

@@ -6,6 +6,7 @@ import type { RigPartBlendColors } from '@core/types';
 import { unpackModel } from './packed-rig';
 import { prepareRigBindingOrder } from '@core/bindingPreparation';
 import { resolveRigFrame } from '@core/evaluator';
+import { EvaluationCache, withEvaluationCache } from '@core/evaluationCache';
 import { parameterDefinitionsForRig, defaultParameterValues, usesCubismParameters } from '@core/parameters';
 // Added by the pinned-source build adapter; valid only for this immutable session.
 import { prepareNativeArtMeshResolver } from '@core/artMesh';
@@ -41,6 +42,8 @@ export function motionValues(time:number){
 export { effectBuffer,registerEffect,renderEffect,clearEffects } from './image-effects';
 let rig:any, definitions:Map<string,any>, physics=new Map(), lastTime:number|undefined,lastPacket:any,lastInputValues:any;
 let samples=0,coreMs=0,geometryMs=0,samplingMs=0,projectionMs=0,validationMs=0;
+// The evaluator owns a parsed snapshot. Its indexes must never cross a model load.
+let evaluationCache = new EvaluationCache();
 let meshCache=new Map<string,any>();
 let lighting=new Map<string,RigPartBlendColors>();
 // Interleaved attenuation and premultiplied white, as sampled by the native RG8 texture.
@@ -85,6 +88,7 @@ export function load(json:string){
  const nextRedirects=trackingRedirects(next);
  // Complete parse/validation before replacing the current evaluation session.
  const nextDefaults=defaultParameterValues(next),nextAssets=new Map<string,any>(next.assets.map((a:any)=>[a.id,a]));
+ evaluationCache = new EvaluationCache();
  lighting=nextLighting;
  rig=next;facial=nextFacial;redirects=nextRedirects;defaultValues=nextDefaults;assetsById=nextAssets;motion=undefined;definitions=new Map(defs.map(d=>[d.id,d]));physics=new Map();lastTime=undefined;lastPacket=undefined;meshCache.clear();samples=coreMs=geometryMs=samplingMs=projectionMs=validationMs=0;
  initializeTracking(defs);
@@ -116,6 +120,9 @@ export function renderPacket(json:string){
  return JSON.stringify({contract:1,values:lastPacket.values,inputValues:lastInputValues,geometry:{...geometry,meshes}});
 }
 function advance(json:string,details:boolean,renderMode=false){
+ return withEvaluationCache(evaluationCache,()=>evaluateFrame(json,details,renderMode));
+}
+function evaluateFrame(json:string,details:boolean,renderMode:boolean){
  if(!rig)throw Error('no model');
  const input=JSON.parse(json);if(!input||Array.isArray(input)||typeof input!=='object'||Object.keys(input).some(k=>!['time','values','overrides','matrix','physics'].includes(k)))throw Error('invalid request');
  if(input.physics!==undefined&&typeof input.physics!=='boolean')throw Error('invalid physics flag');
