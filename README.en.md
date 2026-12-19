@@ -149,6 +149,8 @@ Movement requires the corresponding parameters and rigging. See [model formats](
 
 The renderer prefers the high-performance GPU. Textures, including effect copies, can use up to half the available local GPU memory, capped at 2 GiB (256 MiB if memory information is unavailable). Large models take longer to load, require more RAM and GPU memory, and may run below 60 fps.
 
+During playback, Connect reuses key lookups for shared warps and vertex indices for blend shapes. This reduces per-frame work while retaining all keys and vertices. [Implementation and comparison steps](docs/BUILD.md#compare-vertex-deformation-in-javascript-and-rust)
+
 `additive` angle-image transitions finish each mesh with normal compositing, then add both premultiplied RGB and alpha once. Complementary weights retain opacity where both source images are opaque. This differs from a glow-style additive color blend. Normal, multiply and screen blending remain unchanged. Live physics advances in bounded small steps even when rendering slows down.
 
 Large-model slots store the raw model separately from small settings JSON and verify its SHA-256. Legacy slots remain readable; new slots require this version of Connect, so retain the original model file as well.

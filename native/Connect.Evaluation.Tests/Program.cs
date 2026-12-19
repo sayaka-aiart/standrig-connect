@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Diagnostics;
 using StandRig.Connect.Evaluation;
+if(args.Length==2&&args[0]=="--vertex-benchmark"){VertexBenchmark.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--perfect-sync-export"){PerfectSyncPlaybackChecks.RunExport(args[1]);return;}
 if(args.Length==1&&args[0]=="--model-documents"){ModelDocumentChecks.Run();PackedDocumentChecks.Run();ParameterConventionChecks.Run();PerfectSyncPlaybackChecks.Run();return;}
 if(args.Length==3&&args[0]=="--model-document-file"){ModelDocumentChecks.RunFile(args[1],args[2]);return;}

@@ -4,7 +4,8 @@ import {readFileSync} from 'node:fs';
 import {createContext,runInContext} from 'node:vm';
 
 const context=createContext({});
-runInContext(readFileSync('native/Connect.Evaluation/Resources/evaluator.js','utf8'),context);
+const bundle=process.argv.includes('--rust-vertices')?'reports/vertex-rust':'native/Connect.Evaluation/Resources';
+runInContext(readFileSync(bundle+'/evaluator.js','utf8'),context);
 const api=context.StandRigEvaluation;
 const parameter=(id,min=-1,max=1)=>({id,label:id,min,max,default:0});
 const image={id:'img',width:32,height:32,name:'img',type:'image',src:'data:,'};
@@ -26,6 +27,75 @@ const centerY=()=>api.renderVertices()[12*4+1];
 assert.equal(centerY(),16);
 render(0,{X:1});assert.equal(centerY(),21);
 render(0,{X:0});assert.equal(centerY(),16);
+
+// Several channels share a key search, but each has its own output values.
+// The first vertex is exactly at the top left warp control.
+const shared=structuredClone(model);
+const point={id:'corner',column:0,row:0,enabled:true,offsetX:1,offsetY:-1,bindings:[]};
+shared.deformers=[{id:'d',name:'warp',kind:'warp',parentId:null,visible:true,targetPartIds:['p'],
+ origin:{x:0,y:0},transform:{...part.transform},sharedWarp:{version:1,enabled:true,
+ grid:{columns:1,rows:1},bounds:{left:0,top:0,width:32,height:32},controlPoints:[point]}}];
+const channel=(parameter,property,values)=>({parameter,property,additive:true,interpolation:'linear',
+ keys:values.map((value,i)=>({input:(i-1)*.5,value}))});
+const xy=(X,Y=0)=>{
+ render(0,{X,Y},{physics:false});
+ return Array.from(api.renderVertices().slice(0,2));
+};
+point.bindings=[channel('X','offsetX',[-4,0,6]),channel('X','offsetY',[4,0,-6]),
+ channel('Y','offsetX',[2,0,4]),channel('Y','offsetY',[3])];
+load(shared);
+assert.deepEqual(xy(-1,1),[1,6]);
+assert.deepEqual(xy(0),[1,2]);
+assert.deepEqual(xy(.25,-.25),[5,-1]);
+assert.deepEqual(xy(1),[7,-4]);
+api.reset();
+assert.deepEqual(xy(-.5,.5),[1,6]);
+point.bindings=Array.from({length:17},()=>channel('X','offsetX',[1]));
+load(shared);
+assert.deepEqual(xy(1),[17,-1],'only the first 16 channels apply');
+point.bindings=[{...channel('X','offsetY',[0,2,10]),interpolation:'smoothstep',additive:false}];
+load(shared);
+assert.deepEqual(xy(.125),[1,3.25],'replacement and eased channels retain core semantics');
+point.bindings=[channel('X','offsetX',[0,2,10])];
+point.bindings[0].keys.reverse();
+load(shared);
+assert.deepEqual(xy(.125),[5,-1],'unsorted keys retain core semantics');
+
+// Combine signed sparse shapes with a pre-existing 2D grid on the same vertex.
+const fixture=JSON.parse(readFileSync('scripts/evaluation/packed-fixtures.json','utf8')).cases[0].expected;
+fixture.parts[0].transform.pivotX=fixture.parts[0].transform.pivotY=0;
+const mesh=fixture.parts[0].artMesh;
+const vertexId=mesh.vertices[0].id;
+const vertex=values=>JSON.parse(api.evaluate(JSON.stringify({time:0,values,physics:false}))).parts[0].localMesh.vertices[0];
+const poses=[{X:1,Y:-1},{X:.5,Y:-.25},{X:-1,Y:1},{X:0,Y:0},{X:1,Y:-1}];
+load(fixture);
+const grid=poses.map(vertex);
+mesh.blendShapes=[
+ {id:'positive',parameter:'X',neutralInput:0,targetInput:1,additive:true,offsets:[{vertexId,x:6,y:-1}]},
+ {id:'negative',parameter:'Y',neutralInput:0,targetInput:-1,additive:true,offsets:[{vertexId,x:-2,y:4}]}];
+load(fixture);
+for(const [i,values] of poses.entries()){
+ const a=Math.max(0,values.X),b=Math.max(0,-values.Y);
+ const actual=vertex(values);
+ assert.equal(actual.x,grid[i].x+6*a-2*b);
+ assert.equal(actual.y,grid[i].y-a+4*b);
+ render(0,values,{physics:false});
+ assert.deepEqual(Array.from(api.renderVertices().slice(0,2)),[Math.fround(actual.x),Math.fround(actual.y)]);
+}
+mesh.blendShapes[1].offsets.unshift({vertexId,x:100,y:100});
+load(fixture);
+assert.equal(vertex(poses[0]).x,grid[0].x+6-2,'the last duplicate wins');
+mesh.blendShapes[1].offsets.shift();
+mesh.blendShapes[1].additive=false;
+load(fixture);
+assert.equal(vertex(poses[0]).x,-2,'a replacement shape overwrites the grid and prior shapes');
+mesh.blendShapes[1].additive=true;
+mesh.blendShapes[0].offsets[0].x=12;
+load(fixture);
+assert.equal(vertex(poses[0]).x,grid[0].x+12-2,'same IDs on another model must not reuse deltas');
+assert.throws(()=>api.load('{'));
+assert.equal(vertex(poses[1]).x,grid[1].x+6-.5,'a rejected load preserves the current model');
+console.log('PASS shared warp channels, sparse blend shapes, fallback interpolation and model changes');
 
 // Downward chin shadow keeps alpha and dissolves at rest. Mask requests ignore shading.
 load(model);
