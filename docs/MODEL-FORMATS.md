@@ -38,6 +38,17 @@ rig decides where the head and body angles go. Multiply and screen blending run
 in the GPU output merger rather than copying the frame per triangle; compared
 with older builds, images can differ by up to 2/255 on a small share of pixels.
 
+## Spatial playback
+
+StandRigで機能を設定して画像込みの `.srig` を書き出し、Connectで読み込み直してください。首の陰影とパーツごとのワープはモデルのパラメーターに追従します。XPBD物理は物理演算が有効なときに、髪や服の曲げ・奥行き・ねじれを再生します。UV局所照明は、姿勢に合わせて影やハイライトを変化させます。Connectでの再設定は不要です。
+
+- Neck shading uses the model's pitch convention and follows the top of the neck under the chin. The image-effect limits above apply.
+- Enabled XPBD chains evaluate contacts and intermediate bend, depth and twist outputs alongside the primary physics channel. Resetting playback physics clears strand state.
+- A part's own warp, including keyed pins, combines with the inherited warp before projection and vertex stitching.
+- Direct3D samples a 32×32 UV light map interpolated from the current pose. Highlights and shadows preserve alpha. The map uses a shared GPU texture and does not require a full-size copy of the colored asset.
+
+## Evaluator and verification
+
 The core evaluator remains pinned by `scripts/evaluation/source.json`; the wire
 adapter is maintained separately and hashed in evaluator provenance. Regenerate
 the embedded evaluator with `npm run build:evaluator`.

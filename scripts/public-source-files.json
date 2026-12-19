@@ -676,6 +676,10 @@
     "target": "scripts/evaluation/test-rig-features.mjs"
   },
   {
+    "source": "scripts/evaluation/test-spatial-playback.mjs",
+    "target": "scripts/evaluation/test-spatial-playback.mjs"
+  },
+  {
     "source": "native/Connect.Core/PerfectSyncFrame.cs",
     "target": "native/Connect.Core/PerfectSyncFrame.cs"
   },
@@ -694,6 +698,10 @@
   {
     "source": "native/Connect.Tests/PerfectSyncChecks.cs",
     "target": "native/Connect.Tests/PerfectSyncChecks.cs"
+  },
+  {
+    "source": "native/Connect.Evaluation.Tests/ParameterConventionChecks.cs",
+    "target": "native/Connect.Evaluation.Tests/ParameterConventionChecks.cs"
   },
   {
     "source": "native/Connect.Evaluation.Tests/PerfectSyncPlaybackChecks.cs",

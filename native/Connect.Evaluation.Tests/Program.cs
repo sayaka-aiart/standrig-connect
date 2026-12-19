@@ -100,10 +100,12 @@ if(args.Length>0&&args[0]=="--default-tracking"){
  using(var doc=JsonDocument.Parse(profile))foreach(var m in doc.RootElement.GetProperty("tracking").GetProperty("mappings").EnumerateArray())if(!ids.Contains(m.GetProperty("parameter").GetString()))throw new Exception("Unknown target");
  double clock=1;var playback=new TrackingPlayback(()=>clock);playback.LoadProfile(profile);playback.SetEnabled(true);playback.Advance(e);
  playback.Submit(1,new Dictionary<string,double>{{"facePitch",.2}});playback.Advance(e);playback.CalibrateNeutral();playback.Advance(e);
+ // Standard v3 uses 30 degrees per unit. With gain 2 and inversion, (.3 - .2) maps to -6.
+ const double adjustedPitch=-6;
  playback.Adjust("facePitch",2,true,0);playback.Advance(e);
  playback.Submit(2,new Dictionary<string,double>{{"facePitch",.2}});if(Math.Abs(playback.Advance(e)!["ParamAngleY"])>1e-8)throw new Exception("Adjustment lost calibration");
- playback.Submit(3,new Dictionary<string,double>{{"facePitch",.3}});if(Math.Abs(playback.Advance(e)!["ParamAngleY"]-3)>1e-8)throw new Exception("Gain/invert adjustment failed");
- playback.Adjust("facePitch",2,true,0);playback.Advance(e);playback.Submit(4,new Dictionary<string,double>{{"facePitch",.3}});if(Math.Abs(playback.Advance(e)!["ParamAngleY"]-3)>1e-8)throw new Exception("Gain compounded");
+ playback.Submit(3,new Dictionary<string,double>{{"facePitch",.3}});if(Math.Abs(playback.Advance(e)!["ParamAngleY"]-adjustedPitch)>1e-8)throw new Exception("Gain/invert adjustment failed");
+ playback.Adjust("facePitch",2,true,0);playback.Advance(e);playback.Submit(4,new Dictionary<string,double>{{"facePitch",.3}});if(Math.Abs(playback.Advance(e)!["ParamAngleY"]-adjustedPitch)>1e-8)throw new Exception("Gain compounded");
  using var empty=JsonDocument.Parse("[]");using var emptyProfile=JsonDocument.Parse(DefaultTracking.Create(empty.RootElement));if(emptyProfile.RootElement.GetProperty("tracking").GetProperty("mappings").GetArrayLength()!=0)throw new Exception("Missing parameters mapped");
  Console.WriteLine("PASS default targets, calibration preserved, absolute gain, inversion, missing parameters");return;
 }
@@ -113,7 +115,8 @@ if(args.Length>0&&args[0]=="--face-input"){
  string Observation(double[] m,double jaw=.6)=>JsonSerializer.Serialize(new{Count=1,Blendshapes=new Dictionary<string,double>{{"jawOpen",jaw},{"eyeBlinkLeft",.25},{"eyeBlinkRight",.75}},MatrixRowMajor=m});
  Dictionary<string,double> Convert(double[] m)=>JsonSerializer.Deserialize<Dictionary<string,double>>(e.ConvertFace(Observation(m)))!;
  void Near(double actual,double expected){if(Math.Abs(actual-expected)>1e-9)throw new Exception($"Face conversion {actual} != {expected}");}
- var neutral=Convert(matrix);if(neutral.Count!=15)throw new Exception("Missing face channels");
+ var neutral=Convert(matrix);if(neutral.Count!=16)throw new Exception("Missing face or body channels");
+ Near(neutral["bodyRoll"],0);
  Near(neutral["faceYaw"],0);Near(neutral["facePitch"],0);Near(neutral["faceRoll"],0);Near(neutral["mouthOpen"],.6);Near(neutral["eyeLOpen"],.75);Near(neutral["eyeROpen"],.25);
  double angle=.225;matrix[5]=Math.Cos(angle);matrix[6]=-Math.Sin(angle);matrix[9]=Math.Sin(angle);matrix[10]=Math.Cos(angle);
  var tilted=Convert(matrix);Near(tilted["facePitch"],.5);Near(tilted["bodyPitch"],.225);

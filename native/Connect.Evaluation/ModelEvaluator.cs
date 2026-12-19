@@ -78,6 +78,18 @@ public sealed class ModelEvaluator : IDisposable
         if(vertices.Read(0,vertices.Length,vertexBuffer,0)!=vertices.Length||indices.Read(0,indices.Length,indexBuffer,0)!=indices.Length)throw new InvalidOperationException("Incomplete render buffer copy");
         return metadata;
     }
+    public const int ToneMapBytes=32*32*2;
+    /// <summary>Copy the current pose's RG8 light map. A neutral pose needs no texture.</summary>
+    public bool ReadToneMap(string partId,byte[] destination)
+    {
+        CheckThread();
+        if(destination.Length!=ToneMapBytes)throw new ArgumentException("Expected a 32x32 RG8 light map");
+        object? result=engine.Script.StandRigEvaluation.renderToneMap(partId);
+        if(result is null)return false;
+        if(result is not ITypedArray<byte> map || map.Length!=ToneMapBytes || map.Read(0,map.Length,destination,0)!=map.Length)
+            throw new InvalidOperationException("Incomplete light map");
+        return true;
+    }
     public void RegisterEffect(string id,int width,int height,byte[] rgba,string configJson)
     {
         CheckThread();

@@ -18,6 +18,7 @@ internal static class CompositeRenderChecks
     [DllImport("Connect.Graphics",CallingConvention=CallingConvention.Cdecl)] private static extern int ConnectEndClipInverted(nint device);
     [DllImport("Connect.Graphics",CallingConvention=CallingConvention.Cdecl)] private static extern void ConnectDestroy(nint device);
     [DllImport("Connect.Graphics",CallingConvention=CallingConvention.Cdecl)] private static extern int ConnectSetColors(nint device,float[] colors);
+    [DllImport("Connect.Graphics",CallingConvention=CallingConvention.Cdecl)] private static extern int ConnectSetToneMap(nint device,byte[]? data,uint length);
     private static void Check(int result)=>Marshal.ThrowExceptionForHR(result);
     public static void Run(string report){
         using var window=new Form{ClientSize=new Size(640,480),ShowInTaskbar=false};nint device=0;
@@ -56,9 +57,19 @@ internal static class CompositeRenderChecks
             Check(ConnectBeginModel(device));Draw(half,1,0);Near(Pixel(),6,89,50,128);
             Check(ConnectSetColors(device,[1,1,1,0,0,0]));
             Check(ConnectBeginModel(device));Draw(opaque,1,0);Near(Pixel(),50,100,200,255);
+            // Half-strength shadow and white highlight on a semitransparent source.
+            var map=new byte[32*32*2];
+            for(int i=0;i<map.Length;i+=2)map[i]=128;
+            Check(ConnectBeginModel(device));Check(ConnectSetToneMap(device,map,(uint)map.Length));Draw(half,1,0);
+            Near(Pixel(),12,25,50,128);
+            Array.Fill(map,(byte)128);
+            Check(ConnectBeginModel(device));Check(ConnectSetToneMap(device,map,(uint)map.Length));Draw(half,1,3);
+            Near(Pixel(),77,89,114,128);
+            Check(ConnectBeginModel(device));Check(ConnectSetToneMap(device,null,0));Draw(half,1,0);
+            Near(Pixel(),25,50,100,128);
             Check(ConnectResize(device,1080,1080));Check(ConnectBeginModel(device));Draw(red,.5f);Draw(green,.5f);Near(Pixel(1080,1080),0,128,128,255);
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(report))!);
-            File.WriteAllText(report,JsonSerializer.Serialize(new{passed=true,actualD3D11=true,opaqueCrossfade=samples,selfOverlapIsolated=true,normalOverUnchanged=true,multiplyAndScreen=true,clipGroup=true,blendColors=true,resize=true,cameraOpened=false},new JsonSerializerOptions{WriteIndented=true}));
+            File.WriteAllText(report,JsonSerializer.Serialize(new{passed=true,actualD3D11=true,opaqueCrossfade=samples,selfOverlapIsolated=true,normalOverUnchanged=true,multiplyAndScreen=true,clipGroup=true,blendColors=true,uvLighting=true,resize=true,cameraOpened=false},new JsonSerializerOptions{WriteIndented=true}));
         }finally{if(device!=0)ConnectDestroy(device);}
     }
 }

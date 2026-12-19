@@ -37,7 +37,7 @@ The original source commit and generated hash are recorded in scripts/evaluation
 npm ci
 # Use a separate checkout. Do not reuse a working model project.
 git clone https://github.com/sayaka-aiart/StandRig.git workspace/standrig-source
-git -C workspace/standrig-source checkout --detach e22e2f498dbe1dd4779c0f28f6b3486fbf977c60
+git -C workspace/standrig-source checkout --detach d47a7f9bb68287e66d8facf318241dd6fe85a068
 node scripts/build-evaluator.mjs workspace/standrig-source
 ```
 
@@ -58,6 +58,7 @@ dotnet run --project native/Connect.Tests -c Release
 dotnet run --project native/Connect.Evaluation.Tests -c Release -- --facial
 # Core checks include synthetic MFCC/calibration/delay tests; no microphone is opened.
 node --experimental-strip-types scripts/evaluation/test-finite-packet.mjs
+node scripts/evaluation/test-spatial-playback.mjs
 # Requires evaluator regeneration/vendor source above:
 node scripts/evaluation/test-final-geometry.mjs
 node scripts/evaluation/test-render-selection.mjs

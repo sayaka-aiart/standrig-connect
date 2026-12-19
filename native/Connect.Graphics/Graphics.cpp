@@ -50,7 +50,10 @@ struct Graphics {
     ComPtr<ID3D11VertexShader> pathVertex;
     ComPtr<ID3D11PixelShader> pathPixel;
     ComPtr<ID3D11InputLayout> pathLayout;
-    // Multiply (rgb, pad) and screen (rgb, pad) colors for the next meshes; identity by default.
+    // One 32x32 RG8 local lighting map shared by successive mesh draws.
+    ComPtr<ID3D11Texture2D> toneTexture;
+    ComPtr<ID3D11ShaderResourceView> toneView;
+    // Multiply (rgb, tone enabled) and screen (rgb, pad) for the next meshes.
     ComPtr<ID3D11Buffer> colorBuffer;
     float colors[8]={1,1,1,0,0,0,0,0};
 };
