@@ -2,28 +2,32 @@
 
 **A Windows tracking and streaming app** · [日本語](README.md)
 
-Animate models made in [StandRig](https://github.com/sayaka-aiart/StandRig) with a camera and send output to OBS. After exporting embedded-image model JSON, StandRig, a browser and Python do not need to run. Model evaluation uses embedded V8 internally.
+Animate models made in [StandRig](https://github.com/sayaka-aiart/StandRig) with a camera and send output to OBS. Once you export a `.srig` model with embedded images, Connect can play it without running StandRig, a browser or Python. Model evaluation uses embedded V8 internally.
 
 This is the **0.1.0 development preview** source release, not a finished installer.
 
 ## Features
 
-- [Perfect Sync](docs/FACIAL-API.md#perfect-sync-tracking) receives 52 ARKit channels from iFacialMocap and VBridger (VMC).
-
+- Receive 52 ARKit channels from iFacialMocap directly over UDP or from VBridger over VMC. [Perfect Sync setup](docs/FACIAL-API.md#perfect-sync-tracking)
+- Map custom VMC output names to model parameters and edit or save mappings in the app or through its authenticated local HTTP API. [VMC mapping API](docs/FACIAL-API.md#vmc割り当てをhttp-apiで操作する)
 - [External parameter API](docs/PARAMETER-API.md): discover, temporarily override and clear values over local HTTP.
 - [Audio lip sync](docs/LIPSYNC.md#english): calibrate five vowels from your voice, adjust volume/gate and additional mouth delay.
 - [Expressions, visemes and their external API](docs/FACIAL-API.md#english): select, mix and clear presets authored in StandRig.
-- Embedded-image model JSON loading and Direct3D 11 rendering.
+- Embedded-image model (.srig) loading and Direct3D 11 rendering. Textures larger than 4,096 pixels on one side are supported within the GPU limits. [Model and image limits](docs/MODEL-FORMATS.md)
 - Camera tracking for head orientation, eyelids, gaze and mouth; mirrored by default.
 - Gain, inversion, smoothing, eye closure threshold and neutral calibration.
 - Local slots containing a model copy and tracking settings; last-used slot selected on startup.
 - StandRig motion loading, playback, pause, stop, seek, speed and looping.
-- [Neck shadows, XPBD hair and cloth motion, per-part warps and local UV lighting](docs/MODEL-FORMATS.md#spatial-playback) from the exported model.
+- Play head turns created with the 3D head tool, neck shading, XPBD hair and cloth physics, per-part warps and local UV lighting. [Try them without a camera](#preview-head-turns-and-model-effects)
 - Breathing, breathing with sway, and breathing with smooth random micro-movement.
 - OBS Game Capture / Window Capture and optional Spout2 output.
 - Processing continues with the control window minimized or in the tray.
 
 Optional upper-body tracking estimates shoulder yaw and roll. Body pitch uses shoulders and hips; arms and full-body tracking are not supported. Built-in expression hotkeys are not implemented. Audio lip sync uses speaker-calibrated vowel matching. External scripts can use the facial API.
+
+## External tracking app terms
+
+Connect contains its own receiver implementations based on the published iFacialMocap UDP and VMC protocols. Obtain iFacialMocap and VBridger separately and follow the terms of the apps you use. [iFacialMocap developer specification](https://www.ifacialmocap.com/for-developer/) · [iFacialMocap terms FAQ](https://www.ifacialmocap.com/q-a/) · [VBridger EULA](https://store.steampowered.com//eula/1898830_eula_0) · [VMC Protocol](https://protocol.vmc.info/english)
 
 ## Binary ZIP candidate
 
@@ -31,7 +35,7 @@ The prebuilt ZIP is currently a locally tested candidate; it has not been publis
 
 1. Install Microsoft's .NET 8 Desktop Runtime and ASP.NET Core 8 Runtime, both x64.
 2. Run `Setup-Runtime.cmd` for playback, or `Setup-Tracking.cmd` for camera tracking. The latter installs V8 plus face and upper-body inference.
-3. Start `Connect.Desktop.exe` and open model JSON with embedded images.
+3. Start `Connect.Desktop.exe` and open a `.srig` model with embedded images.
 
 Initial setup needs internet access. Native V8, inference DLLs and inference models are excluded from the ZIP, downloaded from pinned official sources and verified with SHA-256. ZIP users do not need Visual Studio, an SDK or Python.
 
@@ -57,9 +61,9 @@ Models use `.srig` (JSON content). Existing embedded-image `.json`, `standrig-pa
 
 ## Usage
 
-1. Load a PSD and rig in StandRig and export **model JSON with embedded images**. Direct PSD or image-free rig.json loading is not supported.
-2. Open the JSON in Model (`モデル`).
-3. In Streaming (`配信`), select and start the camera, enable tracking, calibrate and adjust as needed.
+1. In StandRig, prepare the model and click **「画像込みモデルを書き出す（.srig）」** to export it with images. If you already have a `.srig`, start at step 2.
+2. In Connect, open the Model (`モデル`) tab, click **「モデルを開く（.srig / .json）…」** and select the `.srig`. To check movement without a camera, try the [automatic demo](#preview-head-turns-and-model-effects).
+3. Enable tracking in Streaming (`配信`). Start a webcam from Streaming, or choose iFacialMocap or VBridger in Perfect Sync. Calibrate and adjust as needed.
 4. Save a slot in Model. Use `スロットを使う` to restore it next time.
 5. Select an idle preset or load a motion in `モーション`.
 6. For a model exported with registered facial presets, select expressions/vowels in `表情・母音`. Expression strength and layer-specific clear are available.
@@ -68,6 +72,23 @@ Models use `.srig` (JSON content). Existing embedded-image `.json`, `standrig-pa
 Slots are saved manually under `%LOCALAPPDATA%\StandRigConnect\model-slots`. They store the model copy, calibration and controls, including its facial catalog, but not camera startup, OBS output, motion playback, idle selection or current expression/viseme selections. Old payloads are retained and storage grows; cleanup/history UI is not implemented.
 
 Evaluation order is base input → tracking → additive idle → loaded motion → expressions → visemes → numeric API overrides → physics → rendering. Later layers override only supplied parameters. Idle leaves eyes and mouth alone. When no breathing parameter is bound to the model, a small vertical stretch anchored at the stage bottom provides breathing movement.
+
+## Preview head turns and model effects
+
+If you used [StandRig’s 3D head tool](https://github.com/sayaka-aiart/StandRig/blob/main/docs/HEAD-XY.md), click **「.srig を書き出す」** and open the resulting model in Connect. The `.head.json` preset is for reusing head and hair settings in StandRig.
+
+**To preview without a camera**, open Motion (`モーション`) and turn on **「自動動作デモ（顔・体・目・口）」**. Watch the model turn left and right (`ParamAngleX`) and look up and down (`ParamAngleY`). To try an effect bound to a custom parameter, play a motion that drives it or set its value through the [external parameter API](docs/PARAMETER-API.md).
+
+For live head turns, switch off the demo and use a webcam or direct iFacialMocap input. Connect’s [VBridger VMC receiver](docs/FACIAL-API.md#perfect-sync-tracking) reads facial weights only. It does not receive head rotation.
+
+| Model feature | What to look for in Connect |
+| --- | --- |
+| Neck shading | The shadow under the chin follows the top edge of the neck as the head turns or looks down. |
+| XPBD hair and cloth physics | Hair and clothing bend, sway in depth, twist and respond to contact with surfaces such as shoulders according to the enabled physics settings. |
+| Per-part warps | A part’s deformation and animated pins combine with the parent’s motion. For example, the tip of a lock of hair can bend as the whole head turns. |
+| Local UV lighting | Shadows and highlights change across the surface of a part with each pose, preserving its opacity. |
+
+Connect uses the settings saved in the `.srig` for all four features. No extra setup is needed in Connect. **After editing the model**, export a fresh `.srig` from StandRig and open it in Connect. Slots keep a copy of the model, so choose **「新しいスロットに保存」 (Save to a new slot)** to use the revision next time. See [playback support and rendering details](docs/MODEL-FORMATS.md#spatial-playback).
 
 ## Control parameters externally
 
@@ -117,7 +138,16 @@ The control window may be minimized. × hides it to the tray; exit through the t
 
 Output resolution is configurable, with a target loop of 60Hz. Higher resolutions increase GPU load and memory use; actual performance depends on model and PC. Rendering, camera and OBS have been exercised locally, not qualified for every GPU, camera or sleep/resume scenario.
 
-Models require suitable parameters and rigging. Models are bounded at 384MiB including imported images; rendered image dimensions are bounded at 4096px. The renderer prefers the high-performance GPU and budgets textures, including effect copies, to half the available local GPU memory, capped at 2GiB (256MiB if memory information is unavailable). Effects are bounded at 16,777,216 total pixels. Large models increase RAM, GPU memory and load time; 60fps is not guaranteed. Motion files accept up to 16MiB without thinning authored keys. See [model formats](docs/MODEL-FORMATS.md) for compatibility and validation scope.
+Movement requires the corresponding parameters and rigging. See [model formats](docs/MODEL-FORMATS.md) for compatibility and validation details.
+
+| Resource | Limit |
+| --- | --- |
+| Model | 384 MiB including imported images |
+| Standard textures | GPU dimension limit per side and 64 MiB per decoded texture |
+| Image effects such as neck shading (`contourShade`, `tint`, `alphaReveal`) | 4,096 px per side and 16,777,216 pixels across all affected parts |
+| Motion | 16 MiB with all authored keys preserved |
+
+The renderer prefers the high-performance GPU. Textures, including effect copies, can use up to half the available local GPU memory, capped at 2 GiB (256 MiB if memory information is unavailable). Large models take longer to load, require more RAM and GPU memory, and may run below 60 fps.
 
 `additive` angle-image transitions finish each mesh with normal compositing, then add both premultiplied RGB and alpha once. Complementary weights retain opacity where both source images are opaque. This differs from a glow-style additive color blend. Normal, multiply and screen blending remain unchanged. Live physics advances in bounded small steps even when rendering slows down.
 
