@@ -1,4 +1,8 @@
 import { migrateRigDocument } from '@core/migration';
+import { independentSamples, validStrandChain } from '@core/strandPhysics';
+import { blendColorIssues } from '@core/blendColors';
+import { sampleTone, SIDE } from '@core/toneMap';
+import type { RigPartBlendColors } from '@core/types';
 import { unpackModel } from './packed-rig';
 import { prepareRigBindingOrder } from '@core/bindingPreparation';
 import { resolveRigFrame } from '@core/evaluator';
@@ -38,6 +42,21 @@ export { effectBuffer,registerEffect,renderEffect,clearEffects } from './image-e
 let rig:any, definitions:Map<string,any>, physics=new Map(), lastTime:number|undefined,lastPacket:any,lastInputValues:any;
 let samples=0,coreMs=0,geometryMs=0,samplingMs=0,projectionMs=0,validationMs=0;
 let meshCache=new Map<string,any>();
+let lighting=new Map<string,RigPartBlendColors>();
+// Interleaved attenuation and premultiplied white, as sampled by the native RG8 texture.
+// This scratch buffer is copied synchronously by the caller before the next draw.
+const toneBytes=new Uint8Array(SIDE*SIDE*2);
+const clampedTone=new Uint8ClampedArray(toneBytes.buffer);
+export function renderToneMap(partId:string){
+ if(!lastPacket)throw Error('no evaluated frame');
+ const field=sampleTone(lighting.get(partId),lastPacket.values);
+ if(!field)return null;
+ for(let i=0;i<field.length;i++){
+  clampedTone[2*i]=Math.abs(field[i]);
+  clampedTone[2*i+1]=Math.max(0,field[i]);
+ }
+ return toneBytes;
+}
 let redirects:TrackingRedirect[]=[];
 // Per-model constants the render loop would otherwise rebuild every frame.
 let defaultValues:Record<string,number>={},assetsById=new Map<string,any>();
@@ -45,13 +64,28 @@ export function profile(){return JSON.stringify({samples,coreMs:coreMs/Math.max(
 export function load(json:string){
  const next=prepareRigBindingOrder(migrateRigDocument(unpackModel(JSON.parse(json))));
  const defs=parameterDefinitionsForRig(next);
- const parameterIds=new Set();for(const d of defs){if(parameterIds.has(d.id)||![d.min,d.max,d.default].every(Number.isFinite)||d.min>d.max||d.default<d.min||d.default>d.max)throw Error('invalid parameter definition');parameterIds.add(d.id);}
+ const parameterIds=new Set<string>();for(const d of defs){if(parameterIds.has(d.id)||![d.min,d.max,d.default].every(Number.isFinite)||d.min>d.max||d.default<d.min||d.default>d.max)throw Error('invalid parameter definition');parameterIds.add(d.id);}
  if(!Number.isFinite(next.stage.width)||!Number.isFinite(next.stage.height)||next.stage.width<=0||next.stage.height<=0)throw Error('invalid stage');
- const ids=new Set();for(const part of next.parts){if(ids.has(part.id))throw Error('duplicate part');ids.add(part.id);}
+ const ids=new Set(),nextLighting=new Map<string,RigPartBlendColors>();
+ for(const part of next.parts){
+  if(ids.has(part.id))throw Error('duplicate part');
+  ids.add(part.id);
+  const colors=part.blendColors;
+  if(colors?.keyforms?.some(k=>k?.toneMap!==undefined)){
+   const errors=blendColorIssues(colors,parameterIds);
+   if(errors.length)throw Error('invalid UV lighting on '+part.id+': '+errors.join(', '));
+   nextLighting.set(part.id,colors);
+  }
+ }
+ for(const chain of next.physics?.chains??[]){
+  if(chain.enabled && chain.xpbd!==undefined && (!validStrandChain(chain,parameterIds)||!independentSamples(next,chain)))
+   throw Error('invalid XPBD settings on '+chain.id);
+ }
  const nextFacial=new FacialController(next);
  const nextRedirects=trackingRedirects(next);
  // Complete parse/validation before replacing the current evaluation session.
  const nextDefaults=defaultParameterValues(next),nextAssets=new Map<string,any>(next.assets.map((a:any)=>[a.id,a]));
+ lighting=nextLighting;
  rig=next;facial=nextFacial;redirects=nextRedirects;defaultValues=nextDefaults;assetsById=nextAssets;motion=undefined;definitions=new Map(defs.map(d=>[d.id,d]));physics=new Map();lastTime=undefined;lastPacket=undefined;meshCache.clear();samples=coreMs=geometryMs=samplingMs=projectionMs=validationMs=0;
  initializeTracking(defs);
  const cubism=usesCubismParameters(next);
@@ -75,7 +109,7 @@ export function renderPacket(json:string){
  let vertexOffset=0,indexOffset=0;
  const meshes=geometry.meshes.map((m:any)=>{
   const {vertices,triangles,...metadata}=m;
-  const record={...metadata,vertexOffset,vertexCount:vertices.length,indexOffset,indexCount:triangles.length};
+  const record={...metadata,...(lighting.has(m.partId)?{hasToneMap:true}:{}),vertexOffset,vertexCount:vertices.length,indexOffset,indexCount:triangles.length};
   for(const v of vertices){vertexBuffer[vertexOffset++]=v.x;vertexBuffer[vertexOffset++]=v.y;vertexBuffer[vertexOffset++]=v.u;vertexBuffer[vertexOffset++]=v.v;}
   indexBuffer.set(triangles,indexOffset);indexOffset+=triangles.length;return record;
  });
@@ -95,7 +129,12 @@ function advance(json:string,details:boolean,renderMode=false){
  for(const [id,value] of Object.entries(input.overrides??{})){const d=definitions.get(id);if(!d||typeof value!=='number'||!Number.isFinite(value)||value<d.min||value>d.max)throw Error('invalid override '+id);}
  const matrix=input.matrix??{a:1,b:0,c:0,d:1,e:0,f:0};
  for(const k of ['a','b','c','d','e','f'])if(!Number.isFinite(matrix[k]))throw Error('invalid matrix');
- const nextPhysics=new Map([...physics].map(([key,value])=>[key,{...value}]));
+ // XPBD mutates particle and twist arrays in place. A rejected frame must not advance them.
+ const nextPhysics=new Map([...physics].map(([key,value])=>{
+  const s=value.strand;
+  return [key,s?{...value,strand:{...s,particles:s.particles.map((p:object)=>({...p})),
+   spin:s.spin?.slice(),spinRate:s.spinRate?.slice()}}:{...value}];
+ }));
  const t0=Date.now();
  const composed={...facial!.evaluate(values,time*1000),...input.overrides};
  // Standard parameters a rig does not read directly reach the parameters it listens to.

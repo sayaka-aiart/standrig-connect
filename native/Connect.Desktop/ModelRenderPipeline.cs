@@ -46,6 +46,8 @@ internal sealed class ModelRenderPipeline : IFramePipeline
     // Multiply rgb then screen rgb as the native renderer last received them (identity at creation).
     private readonly float[] appliedColors={1,1,1,0,0,0};
     private readonly float[] nextColors=new float[6];
+    private readonly byte[] toneMap=new byte[ModelEvaluator.ToneMapBytes];
+    private bool toneActive;
     internal static object? Timings;
     internal static object? Resources;
     internal static long RenderedFrames;
@@ -128,7 +130,11 @@ internal sealed class ModelRenderPipeline : IFramePipeline
                 Marshal.ThrowExceptionForHR(ConnectUploadTexture(device,(uint)width,(uint)height,bytes,(uint)bytes.Length,out uint texture));textures.Add(id,texture);
                 foreach(var part in effectParts.Where(p=>p.TryGetProperty("assetId",out var a)&&a.GetString()==id)){
                     if((effectPixels+=(long)width*height)>16_777_216||(textureBytes+=(long)bytes.Length*2)>textureBudget)throw new NotSupportedException("Image effect memory budget exceeded");
-                    string partId=part.GetProperty("id").GetString()!;evaluator.RegisterEffect(partId,width,height,rgba,part.GetRawText());
+                    // The effect configuration limit applies to pixel effects, independently of dense XY grids.
+                    string partId=part.GetProperty("id").GetString()!;
+                    var config=part.EnumerateObject().Where(p=>p.Name is "tint" or "alphaReveal" or "contourShade")
+                        .ToDictionary(p=>p.Name,p=>p.Value);
+                    evaluator.RegisterEffect(partId,width,height,rgba,JsonSerializer.Serialize(config));
                     Marshal.ThrowExceptionForHR(ConnectUploadTexture(device,(uint)width,(uint)height,bytes,(uint)bytes.Length,out uint normal));
                     Marshal.ThrowExceptionForHR(ConnectUploadTexture(device,(uint)width,(uint)height,bytes,(uint)bytes.Length,out uint mask));effectTextures.Add(partId,(normal,mask));
                 }
@@ -221,6 +227,12 @@ internal sealed class ModelRenderPipeline : IFramePipeline
         uint texture=textures[mesh.GetProperty("assetId").GetString()!];
         string partId=mesh.GetProperty("partId").GetString()!;
         if(effectTextures.TryGetValue(partId,out var pair)){texture=ignoreVisualAlpha?pair.Mask:pair.Normal;var bytes=evaluator.RenderEffect(partId,effectiveValues,ignoreVisualAlpha);if(bytes!=null)Marshal.ThrowExceptionForHR(ConnectUpdateTexture(device,texture,bytes,(uint)bytes.Length));}
+        bool lit=!ignoreVisualAlpha && mesh.TryGetProperty("hasToneMap",out var map) && map.GetBoolean()
+            && evaluator.ReadToneMap(partId,toneMap);
+        if(lit || toneActive){
+            Marshal.ThrowExceptionForHR(ConnectSetToneMap(device,lit?toneMap:null,lit?(uint)toneMap.Length:0));
+            toneActive=lit;
+        }
         frameEffectMs+=timer.Elapsed.TotalMilliseconds;
         int blend=ignoreVisualAlpha?0:mesh.GetProperty("blendMode").GetString() switch {"normal"=>0,"multiply"=>1,"screen"=>2,"additive"=>3,_=>throw new NotSupportedException("Unsupported visible blend mode")};
         Marshal.ThrowExceptionForHR(ConnectSetBlendMode(device,blend));
@@ -261,6 +273,7 @@ internal sealed class ModelRenderPipeline : IFramePipeline
     [DllImport("Connect.Graphics",CallingConvention=CallingConvention.Cdecl)] private static extern int ConnectBeginModel(nint device);
     [DllImport("Connect.Graphics",CallingConvention=CallingConvention.Cdecl)] private static extern int ConnectSetBlendMode(nint device,int mode);
     [DllImport("Connect.Graphics",CallingConvention=CallingConvention.Cdecl)] private static extern int ConnectSetColors(nint device,float[] colors);
+    [DllImport("Connect.Graphics",CallingConvention=CallingConvention.Cdecl)] private static extern int ConnectSetToneMap(nint device,byte[]? data,uint length);
     [DllImport("Connect.Graphics",CallingConvention=CallingConvention.Cdecl)] private static extern int ConnectDrawPath(nint device,PathStamp[] stamps,uint count);
     [DllImport("Connect.Graphics",CallingConvention=CallingConvention.Cdecl)] private static extern int ConnectBeginClip(nint device);
     [DllImport("Connect.Graphics",CallingConvention=CallingConvention.Cdecl)] private static extern int ConnectClipMask(nint device);

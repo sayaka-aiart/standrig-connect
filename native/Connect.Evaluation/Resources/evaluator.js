@@ -1,6 +1,6 @@
 var StandRigEvaluation = (function(exports) {
 	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/types.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/types.ts
 	var RIG_SCHEMA_VERSION = "0.1.0";
 	var PARAMETER_IDS = [
 		"ParamAngleX",
@@ -39,7 +39,7 @@ var StandRigEvaluation = (function(exports) {
 		"curve"
 	];
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/packedRig.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/packedRig.ts
 	var defaultFields = [
 		"vertexId",
 		"x",
@@ -126,7 +126,7 @@ var StandRigEvaluation = (function(exports) {
 		});
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/migration.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/migration.ts
 	var CURRENT_RIG_SCHEMA_VERSION = RIG_SCHEMA_VERSION;
 	var RigMigrationError = class extends Error {
 		code;
@@ -165,6 +165,841 @@ var StandRigEvaluation = (function(exports) {
 	}
 	function invalid(message) {
 		return new RigMigrationError("invalid-document", message);
+	}
+	//#endregion
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/spatialRig.ts
+	var vec = (x = 0, y = 0, z = 0) => ({
+		x,
+		y,
+		z
+	});
+	var add3 = (a, b) => vec(a.x + b.x, a.y + b.y, a.z + b.z);
+	var sub3 = (a, b) => vec(a.x - b.x, a.y - b.y, a.z - b.z);
+	var mul3 = (a, k) => vec(a.x * k, a.y * k, a.z * k);
+	var dot3 = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+	var length3 = (a) => Math.hypot(a.x, a.y, a.z);
+	var cross3 = (a, b) => vec(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+	({ ...vec() });
+	var unitQ = (a, w) => {
+		const n = Math.hypot(a.x, a.y, a.z, w);
+		if (!(n > 1e-12 && Number.isFinite(n))) throw Error("Invalid quaternion");
+		return {
+			...mul3(a, 1 / n),
+			w: w / n
+		};
+	};
+	var product = (a, b) => unitQ(add3(cross3(a, b), add3(mul3(a, b.w), mul3(b, a.w))), a.w * b.w - dot3(a, b));
+	function rotate3(q, v) {
+		const t = mul3(cross3(q, v), 2);
+		return add3(v, add3(mul3(t, q.w), cross3(q, t)));
+	}
+	function angles(d) {
+		const [x, y, z] = [
+			d.x,
+			d.y,
+			d.z
+		].map((v) => v * Math.PI / 360);
+		const qx = {
+			...vec(Math.sin(x)),
+			w: Math.cos(x)
+		};
+		const qy = {
+			...vec(0, Math.sin(y)),
+			w: Math.cos(y)
+		};
+		return product({
+			...vec(0, 0, Math.sin(z)),
+			w: Math.cos(z)
+		}, product(qy, qx));
+	}
+	//#endregion
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/strandMotion.ts
+	var clamp$4 = (x, lo = -1, hi = 1) => Math.min(hi, Math.max(lo, x));
+	var validBox = (b) => !!b && !!b.center && !!b.half && [
+		b.center.x,
+		b.center.y,
+		b.center.z
+	].every((x) => Math.abs(x) <= 4) && [
+		b.half.x,
+		b.half.y,
+		b.half.z
+	].every((x) => x > .001 && x <= 4) && b.round >= 0 && b.round <= 2;
+	var move = (a, n, t) => {
+		a.x += n.x * t;
+		a.y += n.y * t;
+		a.z += n.z * t;
+	};
+	function boxField(p, b) {
+		const dx = p.x - b.center.x, dy = p.y - b.center.y, dz = p.z - b.center.z;
+		const x = Math.abs(dx) - b.half.x, y = Math.abs(dy) - b.half.y, z = Math.abs(dz) - b.half.z;
+		const max = Math.max(x, y, z), u = Math.max(0, x), v = Math.max(0, y), w = Math.max(0, z), l = Math.hypot(u, v, w);
+		const normal = l > 1e-10 ? vec(Math.sign(dx) * u / l, Math.sign(dy) * v / l, Math.sign(dz) * w / l) : max === x ? vec(dx < 0 ? -1 : 1) : max === y ? vec(0, dy < 0 ? -1 : 1) : vec(0, 0, dz < 0 ? -1 : 1);
+		return {
+			distance: l + Math.min(0, max) - b.round,
+			normal
+		};
+	}
+	function boxContact(a, b, box, radius, solve) {
+		const d = sub3(b, a), sample = (t) => boxField(add3(a, mul3(d, t)), box);
+		const first = sample(0), last = sample(1);
+		if (Math.min(first.distance, last.distance) > length3(d) * .5 + radius) return 0;
+		let lo = 0, hi = 1;
+		for (let i = 0; i < 9; i++) {
+			const t = (lo + hi) / 2;
+			if (dot3(sample(t).normal, d) < 0) lo = t;
+			else hi = t;
+		}
+		let t = (lo + hi) / 2, h = sample(t);
+		if (first.distance < h.distance) {
+			t = 0;
+			h = first;
+		}
+		if (last.distance < h.distance) {
+			t = 1;
+			h = last;
+		}
+		const gap = Math.max(0, radius - h.distance), w = a.inverseMass * (1 - t) ** 2 + b.inverseMass * t * t;
+		if (solve && gap > 0 && w > 1e-8) {
+			move(a, h.normal, a.inverseMass * (1 - t) * gap / w);
+			move(b, h.normal, b.inverseMass * t * gap / w);
+		}
+		return gap;
+	}
+	function separate(a, b, delta, radius, solve = true) {
+		const x = a.x - b.x + delta.x, y = a.y - b.y + delta.y, z = a.z - b.z + delta.z;
+		const distance = Math.hypot(x, y, z), gap = radius - distance, w = a.inverseMass + b.inverseMass;
+		if (gap <= 0) return 0;
+		if (solve && w > 0) {
+			const n = distance > 1e-9 ? vec(x / distance, y / distance, z / distance) : vec(1);
+			move(a, n, gap * a.inverseMass / w);
+			move(b, n, -gap * b.inverseMass / w);
+		}
+		return gap;
+	}
+	function bendStep(nodes, strength) {
+		for (let j = 1; j < nodes.length - 1; j++) {
+			const a = nodes[j - 1], b = nodes[j], c = nodes[j + 1];
+			const delta = sub3(add3(a, c), mul3(b, 2));
+			const scale = .34 * strength / (a.inverseMass + 4 * b.inverseMass + c.inverseMass);
+			move(a, delta, -scale * a.inverseMass);
+			move(b, delta, 2 * scale * b.inverseMass);
+			move(c, delta, -scale * c.inverseMass);
+		}
+	}
+	function advanceSpin(state, s, drive, step) {
+		const prev = state.drive ?? 0, rate = state.rate ?? 0;
+		state.drive = prev + (drive - prev) * (1 - Math.exp(-22 * step));
+		state.rate = (state.drive - prev) / step;
+		const accel = clamp$4((state.rate - rate) / (200 * step));
+		const n = state.particles.length - 1;
+		if (s.twist) {
+			const angles = state.spin ??= new Array(n + 1).fill(0);
+			const velocities = state.spinRate ??= new Array(n + 1).fill(0);
+			for (let j = 1; j <= n; j++) {
+				const curvature = angles[j - 1] - 2 * angles[j] + (angles[j + 1] ?? angles[j]);
+				const goal = s.twist * (drive - .55 * accel) * (j / n) ** 1.5;
+				velocities[j] = (velocities[j] + step * (240 * (goal - angles[j]) + 420 * curvature)) * Math.exp(-13 * step);
+			}
+			for (let j = 1; j <= n; j++) angles[j] = clamp$4(angles[j] + step * velocities[j]);
+		}
+		return -(s.inertia ?? 0) * accel * .35;
+	}
+	function projectDrive(config, x, z) {
+		const s = config.spatial, d = s.cameraDistance ?? 5, yaw = (s.viewYaw ?? 0) * Math.PI / 180;
+		const c = Math.cos(yaw), v = Math.sin(yaw);
+		return clamp$4((c * x + v * z) * d / (Math.max(.1, d + v * x - c * z) * config.travel));
+	}
+	function sampleStrand(config, state, tip) {
+		const values = Object.create(null);
+		for (const { at, component, parameter } of config.spatial?.outputs ?? []) {
+			const t = at * config.segments, j = Math.floor(t), f = t - j;
+			const a = state.particles[j], b = state.particles[j + 1];
+			const x = a.x + (b.x - a.x) * f, z = a.z + (b.z - a.z) * f;
+			if (component === "twist") values[parameter] = state.spin[j] * (1 - f) + state.spin[j + 1] * f;
+			else if (component === "depth") values[parameter] = clamp$4(z / config.spatial.depthTravel);
+			else values[parameter] = clamp$4((projectDrive(config, x, z) - tip * at * (.5 + .5 * at)) * config.travel / .08);
+		}
+		return values;
+	}
+	//#endregion
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/strandPhysics.ts
+	var between = (v, l, h) => Number.isFinite(v) && l <= v && v <= h;
+	var validPoint = (p) => p && between(p.x, -4, 4) && between(p.y, -4, 4);
+	function validStrand(s, known) {
+		if (!s || !Number.isInteger(s.segments) || !between(s.segments, 2, 16) || !between(s.travel, .01, .55) || !between(s.compliance, 0, .001) || !between(s.shapeCompliance, .001, .25) || !between(s.radius, 0, .3) || !between(s.tipMass, .1, 8)) return false;
+		if (s.spatial !== void 0) {
+			const d = s.spatial;
+			const point = (p) => validPoint(p) && between(p.z, -4, 4);
+			const parameter = (id) => typeof id === "string" && !!id && (!known || known.has(id));
+			if (!d || [
+				d.bend,
+				d.twist,
+				d.inertia
+			].some((x) => x !== void 0 && !between(x, 0, 1)) || d.selfCollision !== void 0 && typeof d.selfCollision !== "boolean" || d.contactGroup !== void 0 && (!d.contactGroup || typeof d.contactGroup.id !== "string" || !d.contactGroup.id.trim() || !point(d.contactGroup.origin)) || d.boxes !== void 0 && (!Array.isArray(d.boxes) || d.boxes.length > 6 || !d.boxes.every(validBox)) || d.outputs !== void 0 && (!Array.isArray(d.outputs) || !d.outputs.length || d.outputs.length > 4 || !d.outputs.every((o) => o && parameter(o.parameter) && between(o.at, .15, .95) && (o.component === "bend" || o.component === "depth" && d.depthTravel > 0 || o.component === "twist" && !!d.twist)) || new Set(d.outputs.map((o) => o.parameter)).size !== d.outputs.length) || !!s.obstacles?.length || !between(d.depthTravel, 0, .55) || Math.hypot(s.travel, d.depthTravel) > .6 || !between(d.viewYaw ?? 0, -85, 85) || !between(d.cameraDistance ?? 5, 2, 100) || d.depthInput !== void 0 && (!d.depthInput || !parameter(d.depthInput.parameter) || !between(d.depthInput.scale, -10, 10)) || d.colliders !== void 0 && (!Array.isArray(d.colliders) || d.colliders.length > 8 || !d.colliders.every((c) => {
+				if (!c || !point(c.a) || !point(c.b) || !between(c.radius, 1e-4, 2)) return false;
+				const a = c.attachment, r = a?.degreesPerUnit;
+				return a === void 0 || !!(a && parameter(a.parameter) && point(a.pivot) && r && [
+					r.x,
+					r.y,
+					r.z
+				].every((k) => between(k, -180, 180)));
+			}))) return false;
+		}
+		if (s.coupling !== void 0 && (!s.coupling || typeof s.coupling.group !== "string" || !s.coupling.group.trim() || s.coupling.group.length > 128 || !between(s.coupling.strength, 0, 1))) return false;
+		if (s.obstacles !== void 0 && (!Array.isArray(s.obstacles) || s.obstacles.length > 8 || !s.obstacles.every((o) => o && validPoint(o.a) && validPoint(o.b) && between(o.radius, 1e-4, 2) && (o.motion === void 0 || !!o.motion && typeof o.motion.parameter === "string" && !!o.motion.parameter && (!known || known.has(o.motion.parameter)) && between(o.motion.dx, -2, 2) && between(o.motion.dy, -2, 2))))) return false;
+		return true;
+	}
+	function validStrandChain(chain, known) {
+		return !!chain.xpbd && validStrand(chain.xpbd, known) && !!chain.parameterOutput && !chain.segments?.length && !chain.targetPartIds?.length && !chain.targetDeformerIds?.length && between(chain.mass, .01, 100) && between(chain.damping, .01, 500) && Number.isFinite(chain.gravity) && Number.isFinite(chain.wind) && Number.isFinite(chain.parameterOutput.scale) && chain.xpbd.spatial?.depthInput?.parameter !== chain.parameterOutput.parameter && !chain.xpbd.spatial?.colliders?.some((c) => c.attachment?.parameter === chain.parameterOutput.parameter) && chain.parameterOutput.scale !== 0 && Array.isArray(chain.sourceParameters) && !chain.xpbd.spatial?.outputs?.some((o) => o.parameter === chain.parameterOutput.parameter || chain.sourceParameters.some((s) => s?.parameter === o.parameter) || chain.xpbd.spatial?.depthInput?.parameter === o.parameter || chain.xpbd.spatial?.colliders?.some((c) => c.attachment?.parameter === o.parameter)) && chain.sourceParameters.every((s) => s && Number.isFinite(s.scale) && s.parameter !== chain.parameterOutput.parameter && (!known || known.has(s.parameter))) && (!known || known.has(chain.parameterOutput.parameter));
+	}
+	function independentSamples(rig, chain) {
+		const outputs = chain.xpbd?.spatial?.outputs;
+		if (!outputs) return true;
+		if (!Array.isArray(outputs)) return false;
+		return outputs.every((o) => {
+			const id = o?.parameter, def = (rig.parameters ?? []).find((p) => p.id === id);
+			return def?.default === 0 && def.min === -1 && def.max === 1 && !rig.physics?.chains.some((c) => c.enabled && (c.parameterOutput?.parameter === id || c.id !== chain.id && Array.isArray(c.xpbd?.spatial?.outputs) && c.xpbd.spatial.outputs.some((s) => s?.parameter === id))) && !rig.physics?.pendulum?.settings.some((s) => s.enabled !== false && s.outputs.some((u) => u.parameter === id && u.weight > 0));
+		});
+	}
+	function initial(chain, signature) {
+		const s = chain.xpbd, n = s.segments;
+		return {
+			particles: Array.from({ length: n + 1 }, (_, i) => ({
+				x: 0,
+				y: i / n,
+				z: 0,
+				oldX: 0,
+				oldY: i / n,
+				oldZ: 0,
+				vx: 0,
+				vy: 0,
+				vz: 0,
+				inverseMass: i === 0 ? 0 : 1 / (chain.mass * (1 + (s.tipMass - 1) * (i / n) ** 2))
+			})),
+			signature,
+			reach: strandLimits(s),
+			contacts: 0,
+			maxStretch: 0,
+			penetration: 0
+		};
+	}
+	function capsuleAt(o, values) {
+		const v = o.motion ? values[o.motion.parameter] ?? 0 : 0;
+		const x = v * (o.motion?.dx ?? 0), y = v * (o.motion?.dy ?? 0);
+		return {
+			x: o.a.x + x,
+			y: o.a.y + y,
+			z: 0,
+			u: o.b.x - o.a.x,
+			v: o.b.y - o.a.y,
+			w: 0,
+			r: o.radius
+		};
+	}
+	function attachedCapsules(s, values) {
+		return (s.colliders ?? []).map((c) => {
+			const t = c.attachment;
+			const q = t && angles(mul3(t.degreesPerUnit, values[t.parameter] ?? 0));
+			const move = (p) => q && t ? add3(t.pivot, rotate3(q, sub3(p, t.pivot))) : p;
+			const a = move(c.a), axis = sub3(move(c.b), a);
+			return {
+				...a,
+				u: axis.x,
+				v: axis.y,
+				w: axis.z,
+				r: c.radius
+			};
+		});
+	}
+	function contact(a, b, c, radius, solve) {
+		const x = a.x - c.x, y = a.y - c.y, z = a.z - c.z, u = b.x - a.x, v = b.y - a.y, f = b.z - a.z;
+		const aa = u * u + v * v + f * f, bb = u * c.u + v * c.v + f * c.w, cc = c.u * c.u + c.v * c.v + c.w * c.w;
+		const dd = u * x + v * y + f * z, ee = c.u * x + c.v * y + c.w * z;
+		const cut = (t) => Math.min(1, Math.max(0, t));
+		const det = aa * cc - bb * bb;
+		let t = det > 1e-12 ? cut((bb * ee - cc * dd) / det) : 0;
+		const q = cc > 1e-12 ? cut((bb * t + ee) / cc) : 0;
+		if (aa > 1e-12) t = cut((bb * q - dd) / aa);
+		const dx = x + u * t - c.u * q, dy = y + v * t - c.v * q, dz = z + f * t - c.w * q;
+		const distance = Math.hypot(dx, dy, dz), gap = c.r + radius - distance;
+		if (gap <= 0) return 0;
+		const w = a.inverseMass * (1 - t) ** 2 + b.inverseMass * t * t;
+		if (solve && w > 1e-9) {
+			const nx = distance > 1e-9 ? dx / distance : c.x > 0 ? -1 : 1, ny = distance > 1e-9 ? dy / distance : 0, nz = distance > 1e-9 ? dz / distance : 0;
+			const step = Math.min(gap / w, .25 / Math.max(a.inverseMass, b.inverseMass));
+			const ka = step * (1 - t) * a.inverseMass, kb = step * t * b.inverseMass;
+			a.x += ka * nx;
+			a.y += ka * ny;
+			a.z += ka * nz;
+			b.x += kb * nx;
+			b.y += kb * ny;
+			b.z += kb * nz;
+		}
+		return gap;
+	}
+	function strandProfile(n, tip, depth = 0) {
+		const points = [vec()];
+		for (let i = 1; i <= n; i++) {
+			const t = i / n, x = tip * t * (.5 + .5 * t), z = depth * t * (.5 + .5 * t), prev = points[i - 1];
+			points.push({
+				x,
+				z,
+				y: prev.y + Math.sqrt(Math.max(0, 1 / n ** 2 - (x - prev.x) ** 2 - (z - prev.z) ** 2))
+			});
+		}
+		return points;
+	}
+	/** State belongs to the caller's playback instance. Simultaneous group
+	* coupling reads previous positions, independent of the chain evaluation order. */
+	function stepStrands(drivers, values, dt) {
+		if (!(dt > 0 && dt <= .1)) throw Error("Invalid strand time step");
+		const steps = Math.ceil(dt * 120), h = dt / steps;
+		const items = drivers.map((d) => {
+			if (!validStrandChain(d.chain) || !Number.isFinite(d.target)) throw Error("Invalid XPBD chain " + d.chain.id);
+			const s = d.chain.xpbd, signature = JSON.stringify([s, d.chain.mass]);
+			const state = d.state?.signature === signature ? d.state : initial(d.chain, signature);
+			state.contacts = state.maxStretch = state.penetration = 0;
+			const obstacles = s.spatial ? attachedCapsules(s.spatial, values) : (s.obstacles ?? []).map((o) => capsuleAt(o, values));
+			const n = s.segments;
+			const sign = Math.sign(d.chain.parameterOutput.scale);
+			return {
+				s,
+				state,
+				target: d.target * sign,
+				sign,
+				n,
+				obstacles,
+				damping: d.chain.damping,
+				lengths: new Float64Array(n),
+				lx: new Float64Array(n),
+				ly: new Float64Array(n),
+				lz: new Float64Array(n)
+			};
+		});
+		for (let step = 0; step < steps; step++) {
+			const groups = /* @__PURE__ */ new Map();
+			for (const { s, state, n } of items) if (s.coupling) {
+				const key = s.coupling.group, group = groups.get(key) ?? {
+					sum: 0,
+					count: 0
+				};
+				group.sum += state.particles[n].x / s.travel;
+				group.count++;
+				groups.set(key, group);
+			}
+			for (const { s, state, n, target, obstacles, damping, lengths, lx, ly, lz } of items) {
+				const points = state.particles, link = s.coupling, g = link && groups.get(link.group);
+				let drive = target;
+				if (link && g && g.count > 1) {
+					const neighbours = (g.sum - points[n].x / s.travel) / (g.count - 1);
+					drive += (neighbours - drive) * link.strength;
+				}
+				if (s.spatial && (s.spatial.inertia || s.spatial.twist)) drive += advanceSpin(state, s.spatial, Math.max(-1, Math.min(1, drive)), h);
+				const input = s.spatial?.depthInput;
+				const zDrive = input ? (values[input.parameter] ?? 0) * input.scale : drive;
+				const shape = strandProfile(n, Math.max(-s.travel, Math.min(s.travel, drive * s.travel)), (s.spatial?.depthTravel ?? 0) * Math.max(-1, Math.min(1, zDrive)));
+				lengths.fill(0);
+				lx.fill(0);
+				ly.fill(0);
+				lz.fill(0);
+				const alpha = s.compliance / (h * h), beta = s.shapeCompliance / (h * h);
+				for (let i = 1; i <= n; i++) {
+					const p = points[i], decay = Math.exp(-damping * p.inverseMass * h);
+					p.oldX = p.x;
+					p.oldY = p.y;
+					p.oldZ = p.z;
+					p.x += p.vx * h * decay;
+					p.y += p.vy * h * decay;
+					p.z += p.vz * h * decay;
+				}
+				for (let pass = 0; pass < 10; pass++) {
+					for (let i = 1; i <= n; i++) {
+						const p = points[i], j = i - 1;
+						const x = (shape[i].x - p.x - beta * lx[j]) / (p.inverseMass + beta);
+						const y = (shape[i].y - p.y - beta * ly[j]) / (p.inverseMass + beta);
+						const z = (shape[i].z - p.z - beta * lz[j]) / (p.inverseMass + beta);
+						p.z += z * p.inverseMass;
+						lz[j] += z;
+						p.x += x * p.inverseMass;
+						p.y += y * p.inverseMass;
+						lx[j] += x;
+						ly[j] += y;
+					}
+					if (s.spatial?.bend) bendStep(points, s.spatial.bend);
+					if (s.spatial?.selfCollision) {
+						for (let i = 0; i < n; i++) for (let j = i + 2; j <= n; j++) if (separate(points[i], points[j], vec(), 2 * s.radius) > 1e-7) state.contacts++;
+					}
+					for (let i = 0; i < n; i++) {
+						const j = pass % 2 ? n - 1 - i : i, a = points[j], b = points[j + 1];
+						const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, len = Math.hypot(dx, dy, dz);
+						if (len < 1e-10) continue;
+						const change = (1 / n - len - alpha * lengths[j]) / (a.inverseMass + b.inverseMass + alpha);
+						lengths[j] += change;
+						a.x -= dx / len * change * a.inverseMass;
+						a.y -= dy / len * change * a.inverseMass;
+						a.z -= dz / len * change * a.inverseMass;
+						b.z += dz / len * change * b.inverseMass;
+						b.x += dx / len * change * b.inverseMass;
+						b.y += dy / len * change * b.inverseMass;
+					}
+					for (const c of obstacles) for (let i = 0; i < n; i++) if (contact(points[i], points[i + 1], c, s.radius, true) > 1e-7) state.contacts++;
+					for (const box of s.spatial?.boxes ?? []) for (let i = 0; i < n; i++) if (boxContact(points[i], points[i + 1], box, s.radius, true) > 1e-7) state.contacts++;
+				}
+			}
+			for (const [k, a] of items.entries()) {
+				const group = a.s.spatial?.contactGroup;
+				if (!group) continue;
+				for (let l = k + 1; l < items.length; l++) {
+					const b = items[l], other = b.s.spatial?.contactGroup;
+					if (other?.id !== group.id) continue;
+					const offset = sub3(group.origin, other.origin);
+					for (const p of a.state.particles) for (const q of b.state.particles) if (separate(p, q, offset, a.s.radius + b.s.radius) > 1e-7) {
+						a.state.contacts++;
+						b.state.contacts++;
+						const gap = separate(p, q, offset, a.s.radius + b.s.radius, false);
+						a.state.penetration = Math.max(a.state.penetration, gap);
+						b.state.penetration = Math.max(b.state.penetration, gap);
+					}
+				}
+			}
+			for (const { state, s, n, obstacles } of items) {
+				const points = state.particles;
+				for (let i = 1; i <= n; i++) {
+					const a = points[i - 1], p = points[i];
+					p.vx = (p.x - p.oldX) / h;
+					p.vy = (p.y - p.oldY) / h;
+					p.vz = (p.z - p.oldZ) / h;
+					state.maxStretch = Math.max(state.maxStretch, Math.abs(n * Math.hypot(p.x - a.x, p.y - a.y, p.z - a.z) - 1));
+					for (const box of s.spatial?.boxes ?? []) state.penetration = Math.max(state.penetration, boxContact(a, p, box, s.radius, false));
+					if (s.spatial?.selfCollision) for (let j = 0; j < i - 1; j++) state.penetration = Math.max(state.penetration, separate(points[j], p, vec(), 2 * s.radius, false));
+					for (const c of obstacles) state.penetration = Math.max(state.penetration, contact(a, p, c, s.radius, false));
+				}
+			}
+		}
+		return items.map(({ s, n, state, obstacles, sign }) => {
+			if (s.spatial) {
+				const p = state.particles[n], project = (x, z) => projectDrive(s, x, z);
+				const value = project(p.x, p.z);
+				return {
+					state,
+					outputs: sampleStrand(s, state, value),
+					value: value * sign,
+					velocity: sign * (value - project(p.oldX, p.oldZ)) / h
+				};
+			}
+			const requested = Math.min(1, Math.max(-1, state.particles[n].x / s.travel));
+			const value = limitDrive(s, Math.max(state.reach.min, Math.min(state.reach.max, requested)), obstacles);
+			if (value !== requested) state.contacts++;
+			return {
+				state,
+				value: value * sign,
+				velocity: sign * state.particles[n].vx / s.travel
+			};
+		});
+	}
+	function limitDrive(s, requested, obstacles, samples = 1) {
+		if (!obstacles.length) return requested;
+		const clear = (drive) => {
+			const curve = strandProfile(s.segments, drive * s.travel).map((p) => ({
+				...p,
+				inverseMass: 0
+			}));
+			return obstacles.every((c) => curve.slice(1).every((p, j) => contact(curve[j], p, c, s.radius, false) < 1e-6));
+		};
+		let lo = 0, hi = requested;
+		for (let i = 1; i <= samples; i++) {
+			hi = requested * i / samples;
+			if (!clear(hi)) break;
+			lo = hi;
+		}
+		if (lo === requested || !clear(0)) return requested;
+		for (let i = 0; i < 12; i++) {
+			const mid = (lo + hi) * .5;
+			if (clear(mid)) lo = mid;
+			else hi = mid;
+		}
+		return lo;
+	}
+	function strandLimits(s) {
+		const obstacles = (s.obstacles ?? []).filter((o) => !o.motion).map((o) => capsuleAt(o, {}));
+		return {
+			min: limitDrive(s, -1, obstacles, 64),
+			max: limitDrive(s, 1, obstacles, 64)
+		};
+	}
+	var validTone = (map) => typeof map === "string" && map.length === 2048 && /^[a-f0-9]+$/.test(map);
+	function sampleTone(colors, values) {
+		const keys = colors?.keyforms, ids = colors?.parameters;
+		if (!keys?.[0]?.toneMap || ids?.length !== 2 || keys.length > 25) return;
+		const spans = ids.map((id) => {
+			const v = values[id] ?? 0, xs = [...new Set(keys.map((k) => k.inputs[id]))].sort((a, b) => a - b);
+			const lo = xs.slice().reverse().find((x) => x <= v) ?? xs[0], hi = xs.find((x) => x >= v) ?? xs.at(-1);
+			return {
+				id,
+				lo,
+				hi,
+				t: lo === hi ? 0 : (v - lo) / (hi - lo)
+			};
+		});
+		const out = /* @__PURE__ */ new Float32Array(1024);
+		for (const key of keys) {
+			let w = 1;
+			for (const s of spans) {
+				const v = key.inputs[s.id];
+				w *= v === s.lo ? 1 - s.t : v === s.hi ? s.t : 0;
+			}
+			if (!w) continue;
+			const data = key.toneMap;
+			if (!data || !validTone(data)) return;
+			for (let i = 0; i < out.length; i++) out[i] += w * (parseInt(data.slice(2 * i, 2 * i + 2), 16) - 128);
+		}
+		if (out.some((x) => Math.abs(x) > .001)) return out;
+	}
+	//#endregion
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/evaluationCache.ts
+	var active;
+	function evaluationCache() {
+		return active;
+	}
+	//#endregion
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/bindingPreparation.ts
+	function prepareRigBindingOrder(rig) {
+		for (const part of rig.parts) {
+			sortBindings(part.bindings);
+			sortMultiBindings(part.multiBindings);
+			sortWarpPins(part.warp?.pins);
+			for (const binding of part.artMesh?.bindings ?? []) binding.keys.sort((a, b) => a.input - b.input);
+			sortArtMeshMultiBindings(part.artMesh?.multiBindings);
+		}
+		for (const deformer of rig.deformers ?? []) {
+			sortBindings(deformer.bindings);
+			sortMultiBindings(deformer.multiBindings);
+			sortWarpPins(deformer.warp?.pins);
+		}
+		return rig;
+	}
+	function sortBindings(bindings) {
+		for (const binding of bindings ?? []) binding.keys.sort((a, b) => a.input - b.input);
+	}
+	function sortMultiBindings(bindings) {
+		for (const binding of bindings ?? []) sortMultiKeyforms(binding);
+	}
+	function sortMultiKeyforms(binding) {
+		const parameters = binding.parameters;
+		binding.keyforms.sort((a, b) => {
+			for (const parameter of parameters) {
+				const delta = (a.inputs[parameter] ?? 0) - (b.inputs[parameter] ?? 0);
+				if (delta) return delta;
+			}
+			return 0;
+		});
+	}
+	function sortArtMeshMultiBindings(bindings) {
+		for (const binding of bindings ?? []) binding.keyforms.sort((a, b) => {
+			for (const parameter of binding.parameters) {
+				const delta = (a.inputs[parameter] ?? 0) - (b.inputs[parameter] ?? 0);
+				if (delta) return delta;
+			}
+			return 0;
+		});
+	}
+	function sortWarpPins(pins) {
+		for (const pin of pins ?? []) {
+			for (const binding of pin.bindings ?? []) binding.keys.sort((a, b) => a.input - b.input);
+			for (const binding of pin.multiBindings ?? []) sortMultiKeyforms(binding);
+		}
+	}
+	function sortedKeysOrCopy(keys) {
+		const sorted = () => {
+			for (let i = 1; i < keys.length; i++) if (keys[i - 1].input > keys[i].input) return [...keys].sort((a, b) => a.input - b.input);
+			return keys;
+		};
+		return evaluationCache()?.get("sorted-keys", keys, sorted) ?? sorted();
+	}
+	function orderedAxis(values) {
+		const axis = [...values];
+		for (let i = 1; i < axis.length; i++) if (axis[i - 1] > axis[i]) return axis.sort((a, b) => a - b);
+		return axis;
+	}
+	//#endregion
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/bindings.ts
+	var INTERPOLATION_SET = new Set(PARAMETER_INTERPOLATIONS);
+	function isParameterInterpolation(value) {
+		return typeof value === "string" && INTERPOLATION_SET.has(value);
+	}
+	function normalizeParameterInterpolation(value) {
+		return isParameterInterpolation(value) ? value : "linear";
+	}
+	function sampleBinding(binding, input) {
+		const keys = sortedKeysOrCopy(binding.keys);
+		if (keys.length === 0) return 0;
+		if (input <= keys[0].input) return keys[0].value;
+		const last = keys[keys.length - 1];
+		if (input >= last.input) return last.value;
+		for (let index = 0; index < keys.length - 1; index += 1) {
+			const from = keys[index];
+			const to = keys[index + 1];
+			if (input >= from.input && input <= to.input) {
+				const amount = (input - from.input) / (to.input - from.input || 1);
+				const eased = applyParameterInterpolation(normalizeParameterInterpolation(binding.interpolation), amount, binding.curve);
+				return from.value + (to.value - from.value) * eased;
+			}
+		}
+		return 0;
+	}
+	function applyParameterInterpolation(interpolation, amount, curve) {
+		const clamped = Math.min(1, Math.max(0, amount));
+		if (interpolation === "smoothstep") return clamped * clamped * (3 - 2 * clamped);
+		if (interpolation === "hold") return clamped >= 1 ? 1 : 0;
+		if (interpolation === "arc") return Math.sin(clamped * Math.PI / 2);
+		if (interpolation === "curve") return sampleParameterCurve(curve, clamped);
+		return clamped;
+	}
+	function sampleParameterCurve(curve, amount) {
+		const clamped = Math.min(1, Math.max(0, amount));
+		const points = (curve?.controlPoints ?? []).filter((point) => Number.isFinite(point?.t) && Number.isFinite(point?.value)).map((point) => ({
+			t: Math.min(1, Math.max(0, point.t)),
+			value: Math.min(1, Math.max(0, point.value))
+		})).sort((left, right) => left.t - right.t);
+		if (points.length < 2) return clamped;
+		if (clamped <= points[0].t) return points[0].value;
+		const lastIndex = points.length - 1;
+		if (clamped >= points[lastIndex].t) return points[lastIndex].value;
+		for (let index = 0; index < lastIndex; index += 1) {
+			const from = points[index];
+			const to = points[index + 1];
+			if (clamped < from.t || clamped > to.t) continue;
+			const span = to.t - from.t || 1;
+			const u = (clamped - from.t) / span;
+			const p0 = points[Math.max(0, index - 1)].value;
+			const p1 = from.value;
+			const p2 = to.value;
+			const p3 = points[Math.min(lastIndex, index + 2)].value;
+			const u2 = u * u;
+			const u3 = u2 * u;
+			const value = .5 * (2 * p1 + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u2 + (-p0 + 3 * p1 - 3 * p2 + p3) * u3);
+			return Math.min(1, Math.max(0, value));
+		}
+		return clamped;
+	}
+	function indexGrid(parameters, keys) {
+		const axes = parameters.map(() => /* @__PURE__ */ new Set()), points = /* @__PURE__ */ new Map();
+		for (const key of keys ?? []) {
+			const coordinates = parameters.map((p) => key?.inputs?.[p]);
+			if (!coordinates.every(Number.isFinite)) continue;
+			coordinates.forEach((value, axis) => axes[axis].add(value));
+			points.set(coordinates.join("|"), key);
+		}
+		return {
+			axes: axes.map((axis) => [...axis].sort((a, b) => a - b)),
+			points
+		};
+	}
+	/** Missing cells yield no sample rather than inventing a deformation. */
+	function sampleParameterGrid(parameters, keys, values, interpolation, curve) {
+		if (!validGridParameters(parameters)) return [];
+		const indexes = Array.isArray(keys) ? evaluationCache()?.get("parameter-grids", keys, () => /* @__PURE__ */ new WeakMap()) : void 0;
+		let index = indexes?.get(parameters);
+		if (!index) {
+			index = indexGrid(parameters, keys);
+			indexes?.set(parameters, index);
+		}
+		const { axes, points } = index;
+		const spans = axes.map((ordered, i) => {
+			if (ordered.length < 2) return void 0;
+			const raw = values[parameters[i]] ?? 0;
+			const value = Math.max(ordered[0], Math.min(ordered.at(-1), raw));
+			let lo = 0, hi = ordered.length - 2;
+			while (lo < hi) {
+				const mid = lo + hi >>> 1;
+				if (ordered[mid + 1] < value) lo = mid + 1;
+				else hi = mid;
+			}
+			const low = ordered[lo], high = ordered[lo + 1];
+			return {
+				low,
+				high,
+				t: applyParameterInterpolation(normalizeParameterInterpolation(interpolation), (value - low) / (high - low), curve)
+			};
+		});
+		if (spans.some((span) => !span)) return [];
+		const result = [];
+		for (let corner = 0; corner < 2 ** parameters.length; corner++) {
+			let weight = 1;
+			const coordinates = spans.map((span, axis) => {
+				const high = Boolean(corner & 1 << axis);
+				weight *= high ? span.t : 1 - span.t;
+				return high ? span.high : span.low;
+			});
+			const key = points.get(coordinates.join("|"));
+			if (!key) return [];
+			result.push({
+				key,
+				weight
+			});
+		}
+		return result;
+	}
+	function validGridParameters(parameters) {
+		return Array.isArray(parameters) && parameters.length >= 2 && parameters.length <= 8 && parameters.every((p) => typeof p === "string" && p.trim().length > 0) && new Set(parameters).size === parameters.length;
+	}
+	//#endregion
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/multiBindings.ts
+	/**
+	* Samples a scalar keyform grid over two or more parameters (for example opacity driven by
+	* eye-open, smile and a toggle).
+	* The value is interpolated axis by axis in parameter order, so a two-parameter grid evaluates
+	* exactly like the original bilinear sampler.
+	*/
+	function sampleMultiParameterBinding(binding, values) {
+		const parameters = binding.parameters;
+		if (!Array.isArray(parameters) || parameters.length < 2 || parameters.length > 8) return void 0;
+		return sampleKeyformGrid(parameters, binding.keyforms, keyformValue$1, values, binding.interpolation, binding.curve);
+	}
+	function keyformValue$1(keyform) {
+		return keyform.value;
+	}
+	/**
+	* Multilinear sample of a rectangular keyform grid over one to MAX_GRID_PARAMETERS distinct parameters.
+	* Inputs outside the grid clamp to its edge; a grid with a missing enclosing corner yields
+	* undefined rather than inventing a value.
+	*/
+	function sampleKeyformGrid(parameters, keyforms, valueOf, values, interpolation, curve) {
+		if (!Array.isArray(parameters) || parameters.length < 1 || parameters.length > 8) return void 0;
+		if (!parameters.every((parameter) => typeof parameter === "string" && parameter.length > 0) || new Set(parameters).size !== parameters.length) return void 0;
+		const points = /* @__PURE__ */ new Map();
+		const axisValues = parameters.map(() => /* @__PURE__ */ new Set());
+		for (const keyform of keyforms ?? []) {
+			const coordinates = parameters.map((parameter) => keyform?.inputs?.[parameter]);
+			const value = keyform ? valueOf(keyform) : void 0;
+			if (!coordinates.every(finite$5) || !finite$5(value)) continue;
+			coordinates.forEach((coordinate, axis) => axisValues[axis].add(coordinate));
+			points.set(pointKey(coordinates), value);
+		}
+		if (axisValues.some((axis) => axis.size < 2)) return void 0;
+		const spans = axisValues.map((axis, index) => enclosingSpan(orderedAxis(axis), values[parameters[index]] ?? 0));
+		if (spans.some((span) => !span)) return void 0;
+		let level = [];
+		for (let corner = 0; corner < 1 << parameters.length; corner += 1) {
+			const value = points.get(pointKey(spans.map((span, axis) => corner & 1 << axis ? span.high : span.low)));
+			if (!finite$5(value)) return void 0;
+			level.push(value);
+		}
+		const normalized = normalizeParameterInterpolation(interpolation);
+		for (let axis = 0; axis < parameters.length; axis += 1) {
+			const span = spans[axis];
+			const t = applyParameterInterpolation(normalized, ratio(values[parameters[axis]] ?? 0, span.low, span.high), curve);
+			const next = [];
+			for (let index = 0; index < level.length; index += 2) next.push(level[index] + (level[index + 1] - level[index]) * t);
+			level = next;
+		}
+		return level[0];
+	}
+	/** Structural problems of a one-to-three parameter keyform grid (empty when it is usable). */
+	function keyformGridIssues(parameters, keyforms, valueOf, knownParameters) {
+		if (!Array.isArray(parameters) || parameters.length < 1 || parameters.length > 8 || !parameters.every((parameter) => typeof parameter === "string" && parameter.trim().length > 0) || new Set(parameters).size !== parameters.length) return [`parameters must list one to 8 distinct parameter ids`];
+		const issues = [];
+		for (const parameter of parameters) if (!knownParameters.has(parameter)) issues.push(`unknown parameter ${parameter}`);
+		if (!Array.isArray(keyforms) || keyforms.length < 2) return [...issues, "at least two keyforms are required"];
+		const axes = parameters.map(() => /* @__PURE__ */ new Set()), cells = /* @__PURE__ */ new Set();
+		for (const keyform of keyforms) {
+			const coordinates = parameters.map((parameter) => keyform?.inputs?.[parameter]);
+			if (!coordinates.every(finite$5)) {
+				issues.push("keyform inputs must be finite");
+				continue;
+			}
+			if (!finite$5(valueOf(keyform))) issues.push("keyform values must be finite");
+			coordinates.forEach((coordinate, axis) => axes[axis].add(coordinate));
+			const cell = pointKey(coordinates);
+			if (cells.has(cell)) issues.push("duplicate keyform inputs");
+			cells.add(cell);
+		}
+		if (axes.some((axis) => axis.size < 2) || cells.size !== axes.reduce((count, axis) => count * axis.size, 1)) issues.push("keyforms must fill the rectangular grid");
+		return [...new Set(issues)];
+	}
+	function enclosingSpan(axis, input) {
+		if (axis.length < 2) return void 0;
+		const clamped = Math.min(axis[axis.length - 1], Math.max(axis[0], input));
+		for (let index = 0; index < axis.length - 1; index += 1) if (clamped >= axis[index] && clamped <= axis[index + 1]) return {
+			low: axis[index],
+			high: axis[index + 1]
+		};
+		return {
+			low: axis[axis.length - 2],
+			high: axis[axis.length - 1]
+		};
+	}
+	function ratio(value, low, high) {
+		return Math.min(1, Math.max(0, (value - low) / (high - low || 1)));
+	}
+	function pointKey(coordinates) {
+		return coordinates.join("\0");
+	}
+	function finite$5(value) {
+		return typeof value === "number" && Number.isFinite(value);
+	}
+	//#endregion
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/blendColors.ts
+	var WHITE = [
+		1,
+		1,
+		1
+	];
+	var BLACK = [
+		0,
+		0,
+		0
+	];
+	/**
+	* The multiply and screen colors a part draws with at these values, or undefined when they leave
+	* the texture unchanged (white multiply, black screen), so callers can skip the pixel pass.
+	*/
+	function resolvePartBlendColors(part, values) {
+		const colors = part.blendColors;
+		if (!colors) return void 0;
+		const staticMultiply = validRgb(colors.multiply) ? colors.multiply : WHITE;
+		const staticScreen = validRgb(colors.screen) ? colors.screen : BLACK;
+		let multiply = staticMultiply, screen = staticScreen;
+		if (colors.parameters && colors.keyforms?.length) {
+			multiply = sampleRgb(colors, values, (keyform) => keyform.multiply ?? staticMultiply) ?? staticMultiply;
+			screen = sampleRgb(colors, values, (keyform) => keyform.screen ?? staticScreen) ?? staticScreen;
+		}
+		if (multiply.every((channel) => channel === 1) && screen.every((channel) => channel === 0)) return void 0;
+		return {
+			multiply,
+			screen
+		};
+	}
+	function sampleRgb(colors, values, colorOf) {
+		const channels = [
+			0,
+			1,
+			2
+		].map((channel) => sampleKeyformGrid(colors.parameters, colors.keyforms, (keyform) => colorOf(keyform)[channel], values));
+		return channels.every((channel) => channel !== void 0) ? channels.map((channel) => clamp01$5(channel)) : void 0;
+	}
+	function blendColorIssues(colors, knownParameters) {
+		if (colors === void 0) return [];
+		if (!colors || typeof colors !== "object") return ["blendColors must be an object"];
+		const issues = [];
+		if (colors.multiply !== void 0 && !validRgb(colors.multiply)) issues.push("multiply must be three numbers in 0..1");
+		if (colors.screen !== void 0 && !validRgb(colors.screen)) issues.push("screen must be three numbers in 0..1");
+		if (colors.parameters === void 0 !== (colors.keyforms === void 0)) issues.push("parameters and keyforms go together");
+		if (colors.parameters !== void 0) {
+			issues.push(...keyformGridIssues(colors.parameters, colors.keyforms, () => 0, knownParameters));
+			if (colors.keyforms?.some((k) => k?.toneMap !== void 0) && (colors.parameters.length !== 2 || colors.keyforms.length > 25 || !colors.keyforms.every((k) => k && validTone(k.toneMap)))) issues.push("Use complete 32 by 32 light maps on at most 25 two-axis keys");
+			for (const keyform of colors.keyforms ?? []) if (keyform.multiply !== void 0 && !validRgb(keyform.multiply) || keyform.screen !== void 0 && !validRgb(keyform.screen)) {
+				issues.push("keyform colors must be three numbers in 0..1");
+				break;
+			}
+		}
+		return issues;
+	}
+	function validRgb(color) {
+		return Array.isArray(color) && color.length === 3 && color.every((channel) => typeof channel === "number" && Number.isFinite(channel) && channel >= 0 && channel <= 1);
+	}
+	function clamp01$5(value) {
+		return Math.min(1, Math.max(0, value));
 	}
 	//#endregion
 	//#region scripts/evaluation/packed-rig.ts
@@ -254,73 +1089,7 @@ var StandRigEvaluation = (function(exports) {
 		};
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/evaluationCache.ts
-	var active;
-	function evaluationCache() {
-		return active;
-	}
-	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/bindingPreparation.ts
-	function prepareRigBindingOrder(rig) {
-		for (const part of rig.parts) {
-			sortBindings(part.bindings);
-			sortMultiBindings(part.multiBindings);
-			sortWarpPins(part.warp?.pins);
-			for (const binding of part.artMesh?.bindings ?? []) binding.keys.sort((a, b) => a.input - b.input);
-			sortArtMeshMultiBindings(part.artMesh?.multiBindings);
-		}
-		for (const deformer of rig.deformers ?? []) {
-			sortBindings(deformer.bindings);
-			sortMultiBindings(deformer.multiBindings);
-			sortWarpPins(deformer.warp?.pins);
-		}
-		return rig;
-	}
-	function sortBindings(bindings) {
-		for (const binding of bindings ?? []) binding.keys.sort((a, b) => a.input - b.input);
-	}
-	function sortMultiBindings(bindings) {
-		for (const binding of bindings ?? []) sortMultiKeyforms(binding);
-	}
-	function sortMultiKeyforms(binding) {
-		const parameters = binding.parameters;
-		binding.keyforms.sort((a, b) => {
-			for (const parameter of parameters) {
-				const delta = (a.inputs[parameter] ?? 0) - (b.inputs[parameter] ?? 0);
-				if (delta) return delta;
-			}
-			return 0;
-		});
-	}
-	function sortArtMeshMultiBindings(bindings) {
-		for (const binding of bindings ?? []) binding.keyforms.sort((a, b) => {
-			for (const parameter of binding.parameters) {
-				const delta = (a.inputs[parameter] ?? 0) - (b.inputs[parameter] ?? 0);
-				if (delta) return delta;
-			}
-			return 0;
-		});
-	}
-	function sortWarpPins(pins) {
-		for (const pin of pins ?? []) {
-			for (const binding of pin.bindings ?? []) binding.keys.sort((a, b) => a.input - b.input);
-			for (const binding of pin.multiBindings ?? []) sortMultiKeyforms(binding);
-		}
-	}
-	function sortedKeysOrCopy(keys) {
-		const sorted = () => {
-			for (let i = 1; i < keys.length; i++) if (keys[i - 1].input > keys[i].input) return [...keys].sort((a, b) => a.input - b.input);
-			return keys;
-		};
-		return evaluationCache()?.get("sorted-keys", keys, sorted) ?? sorted();
-	}
-	function orderedAxis(values) {
-		const axis = [...values];
-		for (let i = 1; i < axis.length; i++) if (axis[i - 1] > axis[i]) return axis.sort((a, b) => a - b);
-		return axis;
-	}
-	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/pendulumPhysics.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/pendulumPhysics.ts
 	/**
 	* Pendulum physics.
 	*
@@ -666,68 +1435,7 @@ var StandRigEvaluation = (function(exports) {
 		return degrees * Math.PI / 180;
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/bindings.ts
-	var INTERPOLATION_SET = new Set(PARAMETER_INTERPOLATIONS);
-	function isParameterInterpolation(value) {
-		return typeof value === "string" && INTERPOLATION_SET.has(value);
-	}
-	function normalizeParameterInterpolation(value) {
-		return isParameterInterpolation(value) ? value : "linear";
-	}
-	function sampleBinding(binding, input) {
-		const keys = sortedKeysOrCopy(binding.keys);
-		if (keys.length === 0) return 0;
-		if (input <= keys[0].input) return keys[0].value;
-		const last = keys[keys.length - 1];
-		if (input >= last.input) return last.value;
-		for (let index = 0; index < keys.length - 1; index += 1) {
-			const from = keys[index];
-			const to = keys[index + 1];
-			if (input >= from.input && input <= to.input) {
-				const amount = (input - from.input) / (to.input - from.input || 1);
-				const eased = applyParameterInterpolation(normalizeParameterInterpolation(binding.interpolation), amount, binding.curve);
-				return from.value + (to.value - from.value) * eased;
-			}
-		}
-		return 0;
-	}
-	function applyParameterInterpolation(interpolation, amount, curve) {
-		const clamped = Math.min(1, Math.max(0, amount));
-		if (interpolation === "smoothstep") return clamped * clamped * (3 - 2 * clamped);
-		if (interpolation === "hold") return clamped >= 1 ? 1 : 0;
-		if (interpolation === "arc") return Math.sin(clamped * Math.PI / 2);
-		if (interpolation === "curve") return sampleParameterCurve(curve, clamped);
-		return clamped;
-	}
-	function sampleParameterCurve(curve, amount) {
-		const clamped = Math.min(1, Math.max(0, amount));
-		const points = (curve?.controlPoints ?? []).filter((point) => Number.isFinite(point?.t) && Number.isFinite(point?.value)).map((point) => ({
-			t: Math.min(1, Math.max(0, point.t)),
-			value: Math.min(1, Math.max(0, point.value))
-		})).sort((left, right) => left.t - right.t);
-		if (points.length < 2) return clamped;
-		if (clamped <= points[0].t) return points[0].value;
-		const lastIndex = points.length - 1;
-		if (clamped >= points[lastIndex].t) return points[lastIndex].value;
-		for (let index = 0; index < lastIndex; index += 1) {
-			const from = points[index];
-			const to = points[index + 1];
-			if (clamped < from.t || clamped > to.t) continue;
-			const span = to.t - from.t || 1;
-			const u = (clamped - from.t) / span;
-			const p0 = points[Math.max(0, index - 1)].value;
-			const p1 = from.value;
-			const p2 = to.value;
-			const p3 = points[Math.min(lastIndex, index + 2)].value;
-			const u2 = u * u;
-			const u3 = u2 * u;
-			const value = .5 * (2 * p1 + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u2 + (-p0 + 3 * p1 - 3 * p2 + p3) * u3);
-			return Math.min(1, Math.max(0, value));
-		}
-		return clamped;
-	}
-	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/artMeshBlendShape.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/artMeshBlendShape.ts
 	/** Sample a neutral-to-delta ArtMesh shape without changing the neutral mesh. */
 	function sampleArtMeshBlendShape(shape, input) {
 		if (!Number.isFinite(input) || !Number.isFinite(shape.neutralInput) || !Number.isFinite(shape.targetInput) || shape.neutralInput === shape.targetInput) return /* @__PURE__ */ new Map();
@@ -744,69 +1452,8 @@ var StandRigEvaluation = (function(exports) {
 		const amount = Math.min(1, Math.max(0, (input - shape.neutralInput) / (shape.targetInput - shape.neutralInput)));
 		return applyParameterInterpolation(normalizeParameterInterpolation(shape.interpolation), amount, shape.curve);
 	}
-	function indexGrid(parameters, keys) {
-		const axes = parameters.map(() => /* @__PURE__ */ new Set()), points = /* @__PURE__ */ new Map();
-		for (const key of keys ?? []) {
-			const coordinates = parameters.map((p) => key?.inputs?.[p]);
-			if (!coordinates.every(Number.isFinite)) continue;
-			coordinates.forEach((value, axis) => axes[axis].add(value));
-			points.set(coordinates.join("|"), key);
-		}
-		return {
-			axes: axes.map((axis) => [...axis].sort((a, b) => a - b)),
-			points
-		};
-	}
-	/** Missing cells yield no sample rather than inventing a deformation. */
-	function sampleParameterGrid(parameters, keys, values, interpolation, curve) {
-		if (!validGridParameters(parameters)) return [];
-		const indexes = Array.isArray(keys) ? evaluationCache()?.get("parameter-grids", keys, () => /* @__PURE__ */ new WeakMap()) : void 0;
-		let index = indexes?.get(parameters);
-		if (!index) {
-			index = indexGrid(parameters, keys);
-			indexes?.set(parameters, index);
-		}
-		const { axes, points } = index;
-		const spans = axes.map((ordered, i) => {
-			if (ordered.length < 2) return void 0;
-			const raw = values[parameters[i]] ?? 0;
-			const value = Math.max(ordered[0], Math.min(ordered.at(-1), raw));
-			let lo = 0, hi = ordered.length - 2;
-			while (lo < hi) {
-				const mid = lo + hi >>> 1;
-				if (ordered[mid + 1] < value) lo = mid + 1;
-				else hi = mid;
-			}
-			const low = ordered[lo], high = ordered[lo + 1];
-			return {
-				low,
-				high,
-				t: applyParameterInterpolation(normalizeParameterInterpolation(interpolation), (value - low) / (high - low), curve)
-			};
-		});
-		if (spans.some((span) => !span)) return [];
-		const result = [];
-		for (let corner = 0; corner < 2 ** parameters.length; corner++) {
-			let weight = 1;
-			const coordinates = spans.map((span, axis) => {
-				const high = Boolean(corner & 1 << axis);
-				weight *= high ? span.t : 1 - span.t;
-				return high ? span.high : span.low;
-			});
-			const key = points.get(coordinates.join("|"));
-			if (!key) return [];
-			result.push({
-				key,
-				weight
-			});
-		}
-		return result;
-	}
-	function validGridParameters(parameters) {
-		return Array.isArray(parameters) && parameters.length >= 2 && parameters.length <= 8 && parameters.every((p) => typeof p === "string" && p.trim().length > 0) && new Set(parameters).size === parameters.length;
-	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/extendedBlendShape.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/extendedBlendShape.ts
 	var blendWeight = (shape, values) => sampleArtMeshBlendShapeWeight(shape, values[shape.parameter] ?? shape.neutralInput);
 	function applyTransformShapes(pose, shapes, values) {
 		for (const shape of shapes ?? []) {
@@ -858,80 +1505,7 @@ var StandRigEvaluation = (function(exports) {
 		return Math.min(1, Math.max(0, base + (glue.blendShapes ?? []).reduce((sum, s) => sum + s.strength * blendWeight(s, values), 0)));
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/multiBindings.ts
-	/**
-	* Samples a scalar keyform grid over two or more parameters (for example opacity driven by
-	* eye-open, smile and a toggle).
-	* The value is interpolated axis by axis in parameter order, so a two-parameter grid evaluates
-	* exactly like the original bilinear sampler.
-	*/
-	function sampleMultiParameterBinding(binding, values) {
-		const parameters = binding.parameters;
-		if (!Array.isArray(parameters) || parameters.length < 2 || parameters.length > 8) return void 0;
-		return sampleKeyformGrid(parameters, binding.keyforms, keyformValue$1, values, binding.interpolation, binding.curve);
-	}
-	function keyformValue$1(keyform) {
-		return keyform.value;
-	}
-	/**
-	* Multilinear sample of a rectangular keyform grid over one to MAX_GRID_PARAMETERS distinct parameters.
-	* Inputs outside the grid clamp to its edge; a grid with a missing enclosing corner yields
-	* undefined rather than inventing a value.
-	*/
-	function sampleKeyformGrid(parameters, keyforms, valueOf, values, interpolation, curve) {
-		if (!Array.isArray(parameters) || parameters.length < 1 || parameters.length > 8) return void 0;
-		if (!parameters.every((parameter) => typeof parameter === "string" && parameter.length > 0) || new Set(parameters).size !== parameters.length) return void 0;
-		const points = /* @__PURE__ */ new Map();
-		const axisValues = parameters.map(() => /* @__PURE__ */ new Set());
-		for (const keyform of keyforms ?? []) {
-			const coordinates = parameters.map((parameter) => keyform?.inputs?.[parameter]);
-			const value = keyform ? valueOf(keyform) : void 0;
-			if (!coordinates.every(finite$5) || !finite$5(value)) continue;
-			coordinates.forEach((coordinate, axis) => axisValues[axis].add(coordinate));
-			points.set(pointKey(coordinates), value);
-		}
-		if (axisValues.some((axis) => axis.size < 2)) return void 0;
-		const spans = axisValues.map((axis, index) => enclosingSpan(orderedAxis(axis), values[parameters[index]] ?? 0));
-		if (spans.some((span) => !span)) return void 0;
-		let level = [];
-		for (let corner = 0; corner < 1 << parameters.length; corner += 1) {
-			const value = points.get(pointKey(spans.map((span, axis) => corner & 1 << axis ? span.high : span.low)));
-			if (!finite$5(value)) return void 0;
-			level.push(value);
-		}
-		const normalized = normalizeParameterInterpolation(interpolation);
-		for (let axis = 0; axis < parameters.length; axis += 1) {
-			const span = spans[axis];
-			const t = applyParameterInterpolation(normalized, ratio(values[parameters[axis]] ?? 0, span.low, span.high), curve);
-			const next = [];
-			for (let index = 0; index < level.length; index += 2) next.push(level[index] + (level[index + 1] - level[index]) * t);
-			level = next;
-		}
-		return level[0];
-	}
-	function enclosingSpan(axis, input) {
-		if (axis.length < 2) return void 0;
-		const clamped = Math.min(axis[axis.length - 1], Math.max(axis[0], input));
-		for (let index = 0; index < axis.length - 1; index += 1) if (clamped >= axis[index] && clamped <= axis[index + 1]) return {
-			low: axis[index],
-			high: axis[index + 1]
-		};
-		return {
-			low: axis[axis.length - 2],
-			high: axis[axis.length - 1]
-		};
-	}
-	function ratio(value, low, high) {
-		return Math.min(1, Math.max(0, (value - low) / (high - low || 1)));
-	}
-	function pointKey(coordinates) {
-		return coordinates.join("\0");
-	}
-	function finite$5(value) {
-		return typeof value === "number" && Number.isFinite(value);
-	}
-	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/warp.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/warp.ts
 	var resolvedPinScopes = /* @__PURE__ */ new WeakMap();
 	function defaultWarpDeformer() {
 		return {
@@ -970,8 +1544,8 @@ var StandRigEvaluation = (function(exports) {
 			name: typeof pin?.name === "string" && pin.name.trim() ? pin.name : `Pin ${index + 1}`,
 			enabled: pin?.enabled !== false,
 			multiBindings: Array.isArray(pin?.multiBindings) ? structuredClone(pin.multiBindings) : [],
-			u: clamp01$5(finiteNumber$2(pin?.u, .5)),
-			v: clamp01$5(finiteNumber$2(pin?.v, .5)),
+			u: clamp01$4(finiteNumber$2(pin?.u, .5)),
+			v: clamp01$4(finiteNumber$2(pin?.v, .5)),
 			offsetX: finiteNumber$2(pin?.offsetX, 0),
 			offsetY: finiteNumber$2(pin?.offsetY, 0),
 			radius: clamp$3(finiteNumber$2(pin?.radius, .28), .001, 1.5),
@@ -1205,18 +1779,18 @@ var StandRigEvaluation = (function(exports) {
 	function clampInteger(value, min, max) {
 		return Math.min(max, Math.max(min, Math.round(value)));
 	}
-	function clamp01$5(value) {
+	function clamp01$4(value) {
 		return clamp$3(value, 0, 1);
 	}
 	function clamp$3(value, min, max) {
 		return Math.min(max, Math.max(min, value));
 	}
 	function smoothstep01(value) {
-		const t = clamp01$5(value);
+		const t = clamp01$4(value);
 		return t * t * (3 - 2 * t);
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/sharedWarp.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/sharedWarp.ts
 	/** Compile a snapshot for repeated sampling within one evaluation frame. */
 	function createSharedWarpSampler(field) {
 		const snapshot = {
@@ -1306,7 +1880,7 @@ var StandRigEvaluation = (function(exports) {
 		return Math.min(max, Math.max(min, value));
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/deformers.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/deformers.ts
 	/**
 	* `deformerForPart` for many parts of one deformer list: the same answers (the first deformer with the
 	* part's deformerId, else the first that targets the part) from maps built once instead of a scan per part.
@@ -1321,7 +1895,7 @@ var StandRigEvaluation = (function(exports) {
 		return (part) => part.deformerId ? byId.get(part.deformerId) : byTarget.get(part.id);
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/parameters.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/parameters.ts
 	function usesCubismParameters(rig) {
 		return rig.metadata?.parameterConvention === "cubism";
 	}
@@ -1635,7 +2209,7 @@ var StandRigEvaluation = (function(exports) {
 		return values;
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/partAffine.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/partAffine.ts
 	var FIELDS = [
 		"a",
 		"b",
@@ -1675,7 +2249,7 @@ var StandRigEvaluation = (function(exports) {
 		return result;
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/evaluator.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/evaluator.ts
 	/**
 	* The physics state entry that carries the pendulum strands. Keeping them inside the caller's map (rather
 	* than beside it) lets callers copy the map entry by entry between frames, as Connect does for rollback;
@@ -1770,7 +2344,14 @@ var StandRigEvaluation = (function(exports) {
 			const pose = resolvePartPose(part, values, options.physicsOffsets?.get(part.id));
 			const localMatrix = multiplyMatrices(multiplyMatrices(translateMatrix(pose.x, pose.y), rotateMatrix(pose.rotation)), scaleMatrix(safeScale(pose.scaleX), safeScale(pose.scaleY)));
 			const parentMatrix = deformerComputed ? multiplyMatrices(parentComputed.matrix, deformerComputed.matrix) : parentComputed.matrix;
-			const activeWarp = mergeResolvedWarpDeformers(parentComputed.warp, deformerComputed?.warp);
+			const inheritedWarp = mergeResolvedWarpDeformers(parentComputed.warp, deformerComputed?.warp);
+			const activeWarp = part.warp?.enabled ? mergeResolvedWarpDeformers(inheritedWarp, resolveDeformerWarp({
+				id: "part:" + part.id,
+				kind: "warp",
+				warp: part.warp,
+				bindings: part.bindings,
+				multiBindings: part.multiBindings
+			}, values, sampleBinding)) : inheritedWarp;
 			const result = {
 				parameterValues: values,
 				matrix: multiplyMatrices(parentMatrix, part.affineBindings?.length ? multiplyMatrices(localMatrix, resolvePartAffine(part, values)) : localMatrix),
@@ -1895,11 +2476,22 @@ var StandRigEvaluation = (function(exports) {
 			parameterOffsets
 		};
 		const safeDt = Math.min(.1, Math.max(1e-4, dt));
+		const strands = [];
 		for (const chain of rig.physics.chains ?? []) {
 			if (!chain.enabled) continue;
 			const input = chain.sourceParameters.reduce((total, source) => total + (values[source.parameter] ?? 0) * source.scale, 0);
 			const wind = chain.wind ? Math.sin(timeSeconds * 1.8) * chain.wind : 0;
 			const target = input + chain.gravity + wind;
+			if (chain.xpbd) {
+				const key = JSON.stringify(["xpbd", chain.id]);
+				strands.push({
+					chain,
+					target,
+					key,
+					state: state.get(key)?.strand
+				});
+				continue;
+			}
 			if (chain.parameterOutput) {
 				const output = chain.parameterOutput;
 				let value = resolveChainPhysicsValue(state, `${chain.id}:parameter:${output.parameter}`, target, chain, safeDt) * output.scale;
@@ -1919,6 +2511,20 @@ var StandRigEvaluation = (function(exports) {
 				const partOffset = partOffsets.get(partId) ?? {};
 				partOffset[chain.output.property] = (partOffset[chain.output.property] ?? 0) + physicsValue * chain.output.scale;
 				partOffsets.set(partId, partOffset);
+			}
+		}
+		if (strands.length) {
+			const result = stepStrands(strands, values, safeDt);
+			for (const [i, driver] of strands.entries()) {
+				const { state: strand, value, velocity } = result[i], o = driver.chain.parameterOutput;
+				state.set(driver.key, {
+					strand,
+					value,
+					velocity
+				});
+				const amount = Math.max(o.min ?? -Infinity, Math.min(o.max ?? Infinity, value * o.scale));
+				parameterOffsets[o.parameter] = (parameterOffsets[o.parameter] ?? 0) + amount;
+				for (const [id, x] of Object.entries(result[i].outputs ?? {})) parameterOffsets[id] = (parameterOffsets[id] ?? 0) + x;
 			}
 		}
 		const pendulum = rig.physics.pendulum;
@@ -2088,7 +2694,7 @@ var StandRigEvaluation = (function(exports) {
 		return multiplyMatrices(multiplyMatrices(multiplyMatrices(translateMatrix(deformer.origin.x, deformer.origin.y), multiplyMatrices(translateMatrix(pose.x, pose.y), rotateMatrix(pose.rotation))), scaleMatrix(safeScale(pose.scaleX), safeScale(pose.scaleY))), translateMatrix(-deformer.origin.x, -deformer.origin.y));
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/artMeshSurface.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/artMeshSurface.ts
 	var GRID = 8;
 	var cache = /* @__PURE__ */ new WeakMap();
 	/** Compose a measured 2D surface with expression/physics geometry. Adding the
@@ -2211,7 +2817,7 @@ var StandRigEvaluation = (function(exports) {
 		return (p.x - a.x - t * x) ** 2 + (p.y - a.y - t * y) ** 2;
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/artMeshMulti.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/artMeshMulti.ts
 	function normalizedOffsets(raw) {
 		const seen = /* @__PURE__ */ new Set();
 		let unique = true;
@@ -2246,7 +2852,7 @@ var StandRigEvaluation = (function(exports) {
 		return result;
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/denseOffsets.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/denseOffsets.ts
 	/** Snapshot-only numeric offset lanes. Editor calls retain the ordinary mutable path. */
 	function sampleDenseMulti(mesh, binding, values) {
 		const cache = evaluationCache();
@@ -2286,7 +2892,7 @@ var StandRigEvaluation = (function(exports) {
 		return result;
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/artMesh.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/artMesh.ts
 	function isValidArtMesh(mesh, width, height) {
 		if (!(width === void 0 || height === void 0 || finite$4(width) && finite$4(height) && width > 0 && height > 0)) return false;
 		if (mesh && typeof mesh === "object" && evaluationCache()) return evaluationCache().get("valid-artmesh", mesh, () => validateArtMesh(mesh));
@@ -2325,6 +2931,7 @@ var StandRigEvaluation = (function(exports) {
 		}
 		for (const binding of mesh.multiBindings ?? []) {
 			if (binding?.composition !== void 0 && binding.composition !== "surface") return false;
+			if (binding?.layerId !== void 0 && (typeof binding.layerId !== "string" || !binding.layerId.trim())) return false;
 			if (!binding || !validGridParameters(binding.parameters) || !Array.isArray(binding.keyforms)) return false;
 			for (const keyform of binding.keyforms) {
 				if (!keyform || !keyform.inputs || binding.parameters.some((parameter) => !finite$4(keyform.inputs[parameter])) || !Array.isArray(keyform.offsets)) return false;
@@ -2444,7 +3051,7 @@ var StandRigEvaluation = (function(exports) {
 		};
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/skinning.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/skinning.ts
 	function applySkinningToVertex(vertex, skinning, transforms) {
 		const weights = skinning.vertexWeights[vertex.id] ?? [];
 		let x = 0;
@@ -2479,7 +3086,7 @@ var StandRigEvaluation = (function(exports) {
 		});
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/drawOrder.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/drawOrder.ts
 	function keyformValue(keyform) {
 		return keyform.value;
 	}
@@ -2556,7 +3163,7 @@ var StandRigEvaluation = (function(exports) {
 		return result;
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/tracking.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/tracking.ts
 	var DEFAULT_TRACKING_INPUTS$1 = [
 		{
 			id: "faceYaw",
@@ -2964,7 +3571,7 @@ var StandRigEvaluation = (function(exports) {
 			offset: finiteNumber$1(mapping.offset, fallbackSpec.offset),
 			min: optionalFiniteNumber$1(mapping.min),
 			max: optionalFiniteNumber$1(mapping.max),
-			smoothing: clamp01$4(finiteNumber$1(mapping.smoothing, fallbackSpec.smoothing)),
+			smoothing: clamp01$3(finiteNumber$1(mapping.smoothing, fallbackSpec.smoothing)),
 			invert: mapping.invert === true,
 			deadZone: normalizeDeadZone$1(mapping.deadZone),
 			filter: mapping.filter === "one-euro" ? "one-euro" : mapping.filter === "ema" ? "ema" : fallbackSpec.filter ?? "ema",
@@ -2997,7 +3604,7 @@ var StandRigEvaluation = (function(exports) {
 	function optionalFiniteNumber$1(value) {
 		return typeof value === "number" && Number.isFinite(value) ? value : void 0;
 	}
-	function clamp01$4(value) {
+	function clamp01$3(value) {
 		return Math.min(1, Math.max(0, value));
 	}
 	//#endregion
@@ -3125,12 +3732,12 @@ var StandRigEvaluation = (function(exports) {
 		}
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/glue.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/glue.ts
 	function readRigGlue(rig) {
 		return Array.isArray(rig.glue) ? rig.glue : [];
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/glueWarp.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/glueWarp.ts
 	function resolveGlueWarpForPart(rig, part, state, size, computed, sizeForPart) {
 		const gluePins = gluePinsForPart(rig, part, state, size, computed, sizeForPart);
 		if (!gluePins.length) return state.warp;
@@ -3174,10 +3781,10 @@ var StandRigEvaluation = (function(exports) {
 		const otherLeft = -otherState.pose.pivotX * otherSize.width;
 		const otherTop = -otherState.pose.pivotY * otherSize.height;
 		const anchor = {
-			x: left + clamp01$3(currentUv.u) * size.width,
-			y: top + clamp01$3(currentUv.v) * size.height
+			x: left + clamp01$2(currentUv.u) * size.width,
+			y: top + clamp01$2(currentUv.v) * size.height
 		};
-		const otherAnchorWorld = transformMatrixPoint(otherState.matrix, otherLeft + clamp01$3(otherUv.u) * otherSize.width, otherTop + clamp01$3(otherUv.v) * otherSize.height);
+		const otherAnchorWorld = transformMatrixPoint(otherState.matrix, otherLeft + clamp01$2(otherUv.u) * otherSize.width, otherTop + clamp01$2(otherUv.v) * otherSize.height);
 		const otherAnchorLocal = transformMatrixPoint(invertMatrix(state.matrix), otherAnchorWorld.x, otherAnchorWorld.y);
 		const vector = {
 			x: otherAnchorLocal.x - anchor.x,
@@ -3189,8 +3796,8 @@ var StandRigEvaluation = (function(exports) {
 			x: vector.x / length,
 			y: vector.y / length
 		};
-		const clampedWeight = clamp01$3(weight);
-		const clampedStrength = clamp01$3(point.strength ?? glueStrength);
+		const clampedWeight = clamp01$2(weight);
+		const clampedStrength = clamp01$2(point.strength ?? glueStrength);
 		const maxOffset = clamp$1(Math.min(size.width, size.height) * .06, 2, 28);
 		const magnitude = Math.min(length * .24, maxOffset) * clampedStrength * (.35 + clampedWeight * .65);
 		if (magnitude < .05) return;
@@ -3198,8 +3805,8 @@ var StandRigEvaluation = (function(exports) {
 			id: `glue-${glueId}-${index}`,
 			name: `Glue ${glueId} ${index + 1}`,
 			enabled: true,
-			u: clamp01$3(currentUv.u),
-			v: clamp01$3(currentUv.v),
+			u: clamp01$2(currentUv.u),
+			v: clamp01$2(currentUv.v),
 			offsetX: direction.x * magnitude,
 			offsetY: direction.y * magnitude,
 			radius: clamp$1(point.radius ?? .16 + clampedStrength * .34, .08, .7),
@@ -3231,10 +3838,10 @@ var StandRigEvaluation = (function(exports) {
 			x: center.x + direction.x * edgeDistance,
 			y: center.y + direction.y * edgeDistance
 		};
-		const u = clamp01$3((anchor.x - left) / size.width);
-		const v = clamp01$3((anchor.y - top) / size.height);
-		const clampedWeight = clamp01$3(weight);
-		const clampedStrength = clamp01$3(strength);
+		const u = clamp01$2((anchor.x - left) / size.width);
+		const v = clamp01$2((anchor.y - top) / size.height);
+		const clampedWeight = clamp01$2(weight);
+		const clampedStrength = clamp01$2(strength);
 		const magnitude = clamp$1(Math.min(size.width, size.height) * .045, 2, 24) * clampedStrength * (.35 + clampedWeight * .65);
 		if (magnitude < .05) return;
 		return {
@@ -3293,14 +3900,14 @@ var StandRigEvaluation = (function(exports) {
 			}))
 		};
 	}
-	function clamp01$3(value) {
+	function clamp01$2(value) {
 		return clamp$1(value, 0, 1);
 	}
 	function clamp$1(value, min, max) {
 		return Math.min(max, Math.max(min, Number.isFinite(value) ? value : min));
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/sharedWarpProjection.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/sharedWarpProjection.ts
 	/**
 	* Converts a part-local point through its evaluated matrix, applies every
 	* enabled shared field in stable parent-to-child order in stage coordinates,
@@ -3333,7 +3940,7 @@ var StandRigEvaluation = (function(exports) {
 		};
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/glueVertex.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/glueVertex.ts
 	/**
 	* Vertex-level glue ("stitch").
 	*
@@ -3384,7 +3991,7 @@ var StandRigEvaluation = (function(exports) {
 			partBId: glue.partBId,
 			aVertexId: pair.a,
 			bVertexId: pair.b,
-			weight: clamp01$2(pair.weight ?? weightFromGlue(glue)),
+			weight: clamp01$1(pair.weight ?? weightFromGlue(glue)),
 			restDx: Number.isFinite(pair.restDx) ? pair.restDx : 0,
 			restDy: Number.isFinite(pair.restDy) ? pair.restDy : 0
 		});
@@ -3522,11 +4129,11 @@ var StandRigEvaluation = (function(exports) {
 	function isFinitePoint(point) {
 		return Number.isFinite(point.x) && Number.isFinite(point.y);
 	}
-	function clamp01$2(value) {
+	function clamp01$1(value) {
 		return Math.min(1, Math.max(0, Number.isFinite(value) ? value : .5));
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/mask.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/mask.ts
 	/**
 	* Resolves the closest clip owner from a renderable part up through its part
 	* parents. This lets related interior layers share one alpha-union mask without
@@ -3569,7 +4176,7 @@ var StandRigEvaluation = (function(exports) {
 		return [...new Set(ids.filter((id) => typeof id === "string" && id.length > 0))];
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/artPath.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/artPath.ts
 	function readRigArtPaths(part) {
 		return Array.isArray(part.artPaths) ? part.artPaths : [];
 	}
@@ -3710,52 +4317,6 @@ var StandRigEvaluation = (function(exports) {
 				centers
 			}];
 		});
-	}
-	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/blendColors.ts
-	var WHITE = [
-		1,
-		1,
-		1
-	];
-	var BLACK = [
-		0,
-		0,
-		0
-	];
-	/**
-	* The multiply and screen colors a part draws with at these values, or undefined when they leave
-	* the texture unchanged (white multiply, black screen), so callers can skip the pixel pass.
-	*/
-	function resolvePartBlendColors(part, values) {
-		const colors = part.blendColors;
-		if (!colors) return void 0;
-		const staticMultiply = validRgb(colors.multiply) ? colors.multiply : WHITE;
-		const staticScreen = validRgb(colors.screen) ? colors.screen : BLACK;
-		let multiply = staticMultiply, screen = staticScreen;
-		if (colors.parameters && colors.keyforms?.length) {
-			multiply = sampleRgb(colors, values, (keyform) => keyform.multiply ?? staticMultiply) ?? staticMultiply;
-			screen = sampleRgb(colors, values, (keyform) => keyform.screen ?? staticScreen) ?? staticScreen;
-		}
-		if (multiply.every((channel) => channel === 1) && screen.every((channel) => channel === 0)) return void 0;
-		return {
-			multiply,
-			screen
-		};
-	}
-	function sampleRgb(colors, values, colorOf) {
-		const channels = [
-			0,
-			1,
-			2
-		].map((channel) => sampleKeyformGrid(colors.parameters, colors.keyforms, (keyform) => colorOf(keyform)[channel], values));
-		return channels.every((channel) => channel !== void 0) ? channels.map((channel) => clamp01$1(channel)) : void 0;
-	}
-	function validRgb(color) {
-		return Array.isArray(color) && color.length === 3 && color.every((channel) => typeof channel === "number" && Number.isFinite(channel) && channel >= 0 && channel <= 1);
-	}
-	function clamp01$1(value) {
-		return Math.min(1, Math.max(0, value));
 	}
 	//#endregion
 	//#region scripts/evaluation/final-geometry.ts
@@ -8556,7 +9117,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		return JSON.stringify(profile$1, null, 2);
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/tint.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/tint.ts
 	function validatePartTint(tint) {
 		if (!tint) return [];
 		const issues = [];
@@ -8580,9 +9141,9 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		return Math.round(255 * (s * (1 - opacity) + blended * opacity));
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/contourShade.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/contourShade.ts
 	function validateContourShade(shade) {
-		return Boolean(shade && /^#[0-9a-fA-F]{6}$/.test(shade.color) && typeof shade.yawParameter === "string" && shade.yawParameter.length && typeof shade.pitchParameter === "string" && shade.pitchParameter.length && Number.isFinite(shade.maxYaw) && shade.maxYaw > 0 && Number.isFinite(shade.maxPitch) && shade.maxPitch > 0 && Number.isFinite(shade.width) && shade.width > 0 && shade.width <= .5 && Number.isFinite(shade.strength) && shade.strength >= 0 && shade.strength <= 1 && Number.isFinite(shade.axisStrength) && shade.axisStrength >= 0 && shade.axisStrength <= 1 && (shade.profile === void 0 || shade.profile === "cheek") && (shade.farContourFade === void 0 || Number.isFinite(shade.farContourFade) && shade.farContourFade >= 0 && shade.farContourFade <= 1) && (shade.nearContourFade === void 0 || Number.isFinite(shade.nearContourFade) && shade.nearContourFade >= 0 && shade.nearContourFade <= 1) && (shade.upContourFade === void 0 || Number.isFinite(shade.upContourFade) && shade.upContourFade >= 0 && shade.upContourFade <= 1) && (shade.upShadowStrength === void 0 || Number.isFinite(shade.upShadowStrength) && shade.upShadowStrength >= 0 && shade.upShadowStrength <= 1) && (shade.lineWidth === void 0 || Number.isFinite(shade.lineWidth) && shade.lineWidth > 0 && shade.lineWidth <= .1));
+		return Boolean(shade && /^#[0-9a-fA-F]{6}$/.test(shade.color) && typeof shade.yawParameter === "string" && shade.yawParameter.length && typeof shade.pitchParameter === "string" && shade.pitchParameter.length && Number.isFinite(shade.maxYaw) && shade.maxYaw > 0 && Number.isFinite(shade.maxPitch) && shade.maxPitch > 0 && Number.isFinite(shade.width) && shade.width > 0 && shade.width <= .5 && Number.isFinite(shade.strength) && shade.strength >= 0 && shade.strength <= 1 && Number.isFinite(shade.axisStrength) && shade.axisStrength >= 0 && shade.axisStrength <= 1 && (shade.profile === void 0 || shade.profile === "cheek" || shade.profile === "neck") && (shade.farContourFade === void 0 || Number.isFinite(shade.farContourFade) && shade.farContourFade >= 0 && shade.farContourFade <= 1) && (shade.nearContourFade === void 0 || Number.isFinite(shade.nearContourFade) && shade.nearContourFade >= 0 && shade.nearContourFade <= 1) && (shade.upContourFade === void 0 || Number.isFinite(shade.upContourFade) && shade.upContourFade >= 0 && shade.upContourFade <= 1) && (shade.upShadowStrength === void 0 || Number.isFinite(shade.upShadowStrength) && shade.upShadowStrength >= 0 && shade.upShadowStrength <= 1) && (shade.lineWidth === void 0 || Number.isFinite(shade.lineWidth) && shade.lineWidth > 0 && shade.lineWidth <= .1));
 	}
 	var smooth = (value) => {
 		const t = Math.min(1, Math.max(0, value));
@@ -8607,6 +9168,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		jawInk;
 		jawShadow;
 		jawSkin;
+		neckTop;
 		constructor(source, shade) {
 			this.source = source;
 			this.shade = shade;
@@ -8618,6 +9180,13 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				5
 			].map((i) => parseInt(shade.color.slice(i, i + 2), 16) / 255);
 			this.lastImage = source;
+			if (shade.profile === "neck") {
+				this.neckTop = new Int32Array(source.width).fill(source.height);
+				for (let x = 0; x < source.width; x++) for (let y = 0; y < source.height; y++) if (source.data[(y * source.width + x) * 4 + 3] >= 16) {
+					this.neckTop[x] = y;
+					break;
+				}
+			}
 			if (shade.profile === "cheek") {
 				this.volumeLeft = [
 					-1,
@@ -8751,7 +9320,8 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			const upShadow = (this.shade.upShadowStrength ?? 0) * upWeight;
 			if (upFade > 0 || upShadow > 0) this.prepareJaw();
 			const strength = this.shade.strength * smooth(Math.abs(yaw) / this.shade.maxYaw) * (this.shade.axisStrength + (1 - this.shade.axisStrength) * smooth(Math.abs(pitch) / this.shade.maxPitch));
-			if (strength <= 0 && fade <= 0 && nearFade <= 0 && upFade <= 0 && upShadow <= 0) return this.source;
+			const down = this.neckTop ? smooth(pitch / this.shade.maxPitch) * this.shade.strength : 0;
+			if (down <= 0 && strength <= 0 && fade <= 0 && nearFade <= 0 && upFade <= 0 && upShadow <= 0) return this.source;
 			const pitchWeight = Math.min(1, Math.abs(pitch) / this.shade.maxPitch);
 			const key = `${yaw < 0}:${strength}:${fade}:${nearFade}:${upFade}:${upShadow}:${this.shade.profile ? pitch : 0}`;
 			if (key === this.lastKey) return this.lastImage;
@@ -8765,7 +9335,15 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			for (let p = 0; p < weights.length; p++) {
 				const i = p * 4;
 				if (!data[i + 3]) continue;
-				const a = (volume ? volume[1][p] * (1 - pitchWeight) + volume[pitch < 0 ? 0 : 2][p] * pitchWeight : weights[p]) * strength;
+				let a = (volume ? volume[1][p] * (1 - pitchWeight) + volume[pitch < 0 ? 0 : 2][p] * pitchWeight : weights[p]) * strength;
+				if (this.neckTop) {
+					const x = p % this.source.width, y = Math.floor(p / this.source.width);
+					const lateral = (x + .5) / this.source.width - .5;
+					const center = .14 * Math.max(-1, Math.min(1, yaw / this.shade.maxYaw));
+					const fall = Math.max(0, y - this.neckTop[x]) / Math.max(1, .22 * this.source.height);
+					const shadow = Math.exp(-fall * fall - 12 * (lateral - center) ** 2);
+					a = 1 - (1 - .35 * a) * (1 - shadow * Math.max(down, .65 * strength));
+				}
 				const ink = fade * (fadeWeights?.[p] ?? 0);
 				const nearInk = nearFade * (nearFadeWeights?.[p] ?? 0);
 				const jawInk = upFade * (this.jawInk?.[p] ?? 0);
@@ -8804,7 +9382,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		return entry.processor.render(values, pitchUp);
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/alphaReveal.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/alphaReveal.ts
 	function validateAlphaReveal(reveal) {
 		return Boolean(reveal && typeof reveal.parameter === "string" && reveal.parameter.length && Number.isFinite(reveal.closed) && Number.isFinite(reveal.open) && reveal.open > reveal.closed && Number.isFinite(reveal.exponent) && reveal.exponent > 0 && reveal.exponent <= 4 && (reveal.anchor === void 0 || Number.isFinite(reveal.anchor) && reveal.anchor >= 0 && reveal.anchor <= 1));
 	}
@@ -9035,7 +9613,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		}));
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/motion.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/motion.ts
 	function object$1(value, keys) {
 		if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some((k) => !keys.includes(k))) throw Error("invalid motion object/unknown field");
 	}
@@ -9048,7 +9626,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			"duration",
 			"tracks"
 		]);
-		if (value.format !== "standrig-motion" || value.version !== 1) throw Error("unsupported motion format/version; Live2D conversion is not installed");
+		if (value.format !== "standrig-motion" || value.version !== 1) throw Error("unsupported motion format/version, expected standrig-motion v1");
 		if (typeof value.name !== "string" || !value.name.trim() || value.name.length > 160 || !finite$2(value.duration) || value.duration <= 0 || value.duration > 3600) throw Error("invalid motion name/duration");
 		if (!Array.isArray(value.tracks) || !value.tracks.length || value.tracks.length > 256) throw Error("motion requires 1..256 tracks");
 		const ids = /* @__PURE__ */ new Set();
@@ -9139,7 +9717,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		return Object.fromEntries(clip.tracks.map((t) => [t.parameter, sampleMotionTrack(t, time)]));
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/facialTypes.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/facialTypes.ts
 	var VISEME_IDS = [
 		"A",
 		"I",
@@ -9149,7 +9727,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		"Silence"
 	];
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/motionSync.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/motionSync.ts
 	var MAX_PROFILES = 32;
 	var MAX_CHANNELS = 64;
 	function record(value, keys, label) {
@@ -9318,7 +9896,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		return profile ? visemeBank(profile.setting, rig) : presets?.visemes;
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/core/src/facial.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/core/src/facial.ts
 	var jsonClone$1 = (value) => JSON.parse(JSON.stringify(value));
 	function object(value, allowed) {
 		if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some((k) => !allowed.includes(k))) throw Error("invalid facial object/unknown field");
@@ -9427,7 +10005,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		return jsonClone$1(value);
 	}
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/runtime/src/facial.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/runtime/src/facial.ts
 	var jsonClone = (value) => JSON.parse(JSON.stringify(value));
 	var weight = (f, now) => f.duration === 0 ? f.to : f.from + (f.to - f.from) * Math.max(0, Math.min(1, (now - f.start) / f.duration));
 	var finiteSaturation = (v) => Math.max(-Number.MAX_VALUE, Math.min(Number.MAX_VALUE, v));
@@ -9626,7 +10204,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		}
 	};
 	//#endregion
-	//#region workspace/vendor/standrig-evaluation/f046befc5dc3dd2f181a81d1a301465d299f378f/packages/runtime/src/physicsStepping.ts
+	//#region workspace/vendor/standrig-evaluation/d47a7f9bb68287e66d8facf318241dd6fe85a068/packages/runtime/src/physicsStepping.ts
 	/** Bounded catch-up for a live renderer. Geometry is evaluated only once. */
 	function prepareLivePhysicsStep(rig, values, previous, state, elapsed, time) {
 		const duration = Math.min(.25, Math.max(1e-4, Number.isFinite(elapsed) ? elapsed : 1 / 60));
@@ -9699,6 +10277,19 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 	var projectionMs = 0;
 	var validationMs = 0;
 	var meshCache = /* @__PURE__ */ new Map();
+	var lighting = /* @__PURE__ */ new Map();
+	var toneBytes = new Uint8Array(1024 * 2);
+	var clampedTone = new Uint8ClampedArray(toneBytes.buffer);
+	function renderToneMap(partId) {
+		if (!lastPacket) throw Error("no evaluated frame");
+		const field = sampleTone(lighting.get(partId), lastPacket.values);
+		if (!field) return null;
+		for (let i = 0; i < field.length; i++) {
+			clampedTone[2 * i] = Math.abs(field[i]);
+			clampedTone[2 * i + 1] = Math.max(0, field[i]);
+		}
+		return toneBytes;
+	}
 	var redirects = [];
 	var defaultValues = {};
 	var assetsById = /* @__PURE__ */ new Map();
@@ -9726,14 +10317,22 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			parameterIds.add(d.id);
 		}
 		if (!Number.isFinite(next.stage.width) || !Number.isFinite(next.stage.height) || next.stage.width <= 0 || next.stage.height <= 0) throw Error("invalid stage");
-		const ids = /* @__PURE__ */ new Set();
+		const ids = /* @__PURE__ */ new Set(), nextLighting = /* @__PURE__ */ new Map();
 		for (const part of next.parts) {
 			if (ids.has(part.id)) throw Error("duplicate part");
 			ids.add(part.id);
+			const colors = part.blendColors;
+			if (colors?.keyforms?.some((k) => k?.toneMap !== void 0)) {
+				const errors = blendColorIssues(colors, parameterIds);
+				if (errors.length) throw Error("invalid UV lighting on " + part.id + ": " + errors.join(", "));
+				nextLighting.set(part.id, colors);
+			}
 		}
+		for (const chain of next.physics?.chains ?? []) if (chain.enabled && chain.xpbd !== void 0 && (!validStrandChain(chain, parameterIds) || !independentSamples(next, chain))) throw Error("invalid XPBD settings on " + chain.id);
 		const nextFacial = new FacialController(next);
 		const nextRedirects = trackingRedirects(next);
 		const nextDefaults = defaultParameterValues(next), nextAssets = new Map(next.assets.map((a) => [a.id, a]));
+		lighting = nextLighting;
 		rig = next;
 		facial = nextFacial;
 		redirects = nextRedirects;
@@ -9801,6 +10400,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			const { vertices, triangles, ...metadata } = m;
 			const record = {
 				...metadata,
+				...lighting.has(m.partId) ? { hasToneMap: true } : {},
 				vertexOffset,
 				vertexCount: vertices.length,
 				indexOffset,
@@ -9868,7 +10468,18 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			"e",
 			"f"
 		]) if (!Number.isFinite(matrix[k])) throw Error("invalid matrix");
-		const nextPhysics = new Map([...physics].map(([key, value]) => [key, { ...value }]));
+		const nextPhysics = new Map([...physics].map(([key, value]) => {
+			const s = value.strand;
+			return [key, s ? {
+				...value,
+				strand: {
+					...s,
+					particles: s.particles.map((p) => ({ ...p })),
+					spin: s.spin?.slice(),
+					spinRate: s.spinRate?.slice()
+				}
+			} : { ...value }];
+		}));
 		const t0 = Date.now();
 		const composed = {
 			...facial.evaluate(values, time * 1e3),
@@ -10011,6 +10622,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 	exports.renderEffect = renderEffect;
 	exports.renderIndices = renderIndices;
 	exports.renderPacket = renderPacket;
+	exports.renderToneMap = renderToneMap;
 	exports.renderVertices = renderVertices;
 	exports.reset = reset;
 	exports.resetTracking = resetTracking;

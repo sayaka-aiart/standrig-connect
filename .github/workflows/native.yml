@@ -10,6 +10,11 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Embedded spatial playback
+        run: node scripts/evaluation/test-spatial-playback.mjs
       - name: Build native app
         shell: powershell
         run: ./scripts/build-native.ps1

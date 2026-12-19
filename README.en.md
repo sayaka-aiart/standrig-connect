@@ -18,6 +18,7 @@ This is the **0.1.0 development preview** source release, not a finished install
 - Gain, inversion, smoothing, eye closure threshold and neutral calibration.
 - Local slots containing a model copy and tracking settings; last-used slot selected on startup.
 - StandRig motion loading, playback, pause, stop, seek, speed and looping.
+- [Neck shadows, XPBD hair and cloth motion, per-part warps and local UV lighting](docs/MODEL-FORMATS.md#spatial-playback) from the exported model.
 - Breathing, breathing with sway, and breathing with smooth random micro-movement.
 - OBS Game Capture / Window Capture and optional Spout2 output.
 - Processing continues with the control window minimized or in the tray.

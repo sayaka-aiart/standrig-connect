@@ -3,7 +3,10 @@ struct MeshVertex { float x,y,u,v,opacity; };
 // Multiply/screen colors on a premultiplied texel: rgb*m, then the screen pass rgb + s*a - rgb*s
 // (the straight-alpha formula times alpha). The identity colors leave the texel bit-for-bit unchanged.
 #define CONNECT_COLOR_PASS "cbuffer Colors:register(b1){float4 multiplyColor;float4 screenColor;};\n" \
-    "float4 colored(float4 c){c.rgb=c.rgb*multiplyColor.rgb;c.rgb=c.rgb+screenColor.rgb*c.a-c.rgb*screenColor.rgb;return c;}\n"
+    "Texture2D tex:register(t0);Texture2D<float2> tone:register(t2);SamplerState samp:register(s0);\n" \
+    "float4 colored(float2 uv){float4 c=tex.Sample(samp,uv);c.rgb*=multiplyColor.rgb;\n" \
+    "c.rgb=c.rgb+screenColor.rgb*c.a-c.rgb*screenColor.rgb;\n" \
+    "if(multiplyColor.w>0){float2 t=tone.SampleLevel(samp,uv,0);c.rgb=c.rgb*(1-t.r)+t.g*c.a;}return c;}\n"
 extern "C" __declspec(dllexport) HRESULT __cdecl ConnectUpdateTexture(Graphics* g,UINT id,const BYTE* bytes,UINT length){
     if(!g||id>=g->textures.size()||!bytes)return E_INVALIDARG;
     ComPtr<ID3D11Resource> resource;g->textures[id]->GetResource(&resource);ComPtr<ID3D11Texture2D> texture;HRESULT hr=resource.As(&texture);if(FAILED(hr))return hr;
@@ -16,8 +19,7 @@ static HRESULT PrepareMesh(Graphics* g) {
 struct V {float2 p:POSITION;float2 uv:TEXCOORD0;float opacity:TEXCOORD1;};
 struct P {float4 p:SV_POSITION;float2 uv:TEXCOORD0;float opacity:TEXCOORD1;};
 P vs(V v){P p;p.p=float4(v.p,0,1);p.uv=v.uv;p.opacity=v.opacity;return p;}
-Texture2D tex:register(t0);SamplerState samp:register(s0);
-float4 ps(P p):SV_TARGET{return colored(tex.Sample(samp,p.uv))*p.opacity;}
+float4 ps(P p):SV_TARGET{return colored(p.uv)*p.opacity;}
 )";
     ComPtr<ID3DBlob> vs,ps,error;
     HRESULT hr=D3DCompile(shader,strlen(shader),nullptr,nullptr,nullptr,"vs","vs_4_0",D3DCOMPILE_ENABLE_STRICTNESS,0,&vs,&error);
@@ -68,9 +70,33 @@ extern "C" __declspec(dllexport) HRESULT __cdecl ConnectBeginModel(Graphics* g) 
 extern "C" __declspec(dllexport) HRESULT __cdecl ConnectSetColors(Graphics* g,const float* colors){
     if(!g||!g->colorBuffer||!colors)return E_INVALIDARG;
     for(int i=0;i<6;i++)if(!std::isfinite(colors[i])||colors[i]<0||colors[i]>1)return E_INVALIDARG;
-    const float next[8]={colors[0],colors[1],colors[2],0,colors[3],colors[4],colors[5],0};
+    const float next[8]={colors[0],colors[1],colors[2],g->colors[3],colors[3],colors[4],colors[5],0};
     if(std::equal(next,next+8,g->colors))return S_OK;
     std::copy(next,next+8,g->colors);g->context->UpdateSubresource(g->colorBuffer.Get(),0,nullptr,g->colors,0,0);return S_OK;
+}
+// Sample premultiplied black/white coverage independently, so adjacent highlights
+// and shadows interpolate like source-atop without changing mesh or mask alpha.
+extern "C" __declspec(dllexport) HRESULT __cdecl ConnectSetToneMap(Graphics* g,const BYTE* data,UINT length){
+    constexpr UINT side=32, pitch=side*2;
+    if(!g||!g->colorBuffer||length!=(data?side*pitch:0))return E_INVALIDARG;
+    if(data&&!g->toneView){
+        D3D11_TEXTURE2D_DESC d={};
+        d.Width=d.Height=side;d.MipLevels=d.ArraySize=d.SampleDesc.Count=1;
+        d.Format=DXGI_FORMAT_R8G8_UNORM;d.Usage=D3D11_USAGE_DEFAULT;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        ComPtr<ID3D11Texture2D> texture;
+        HRESULT hr=g->device->CreateTexture2D(&d,nullptr,&texture);if(FAILED(hr))return hr;
+        hr=g->device->CreateShaderResourceView(texture.Get(),nullptr,&g->toneView);if(FAILED(hr))return hr;
+        g->toneTexture=texture;
+    }
+    if(data)g->context->UpdateSubresource(g->toneTexture.Get(),0,nullptr,data,pitch,0);
+    ID3D11ShaderResourceView* view=data?g->toneView.Get():nullptr;
+    g->context->PSSetShaderResources(2,1,&view);
+    const float enabled=data?1.f:0.f;
+    if(g->colors[3]!=enabled){
+        g->colors[3]=enabled;
+        g->context->UpdateSubresource(g->colorBuffer.Get(),0,nullptr,g->colors,0,0);
+    }
+    return g->device->GetDeviceRemovedReason();
 }
 static HRESULT MakeSurface(Graphics* g,ComPtr<ID3D11Texture2D>& texture,ComPtr<ID3D11RenderTargetView>& target,ComPtr<ID3D11ShaderResourceView>& view);
 static HRESULT PreparePlus(Graphics* g){
@@ -78,8 +104,7 @@ static HRESULT PreparePlus(Graphics* g){
     if(g->plusPixel)return S_OK;
     const char* code=CONNECT_COLOR_PASS R"(
 struct P {float4 p:SV_POSITION;float2 uv:TEXCOORD0;float opacity:TEXCOORD1;};
-Texture2D tex:register(t0);SamplerState samp:register(s0);
-float4 isolate(P p):SV_TARGET{return colored(tex.Sample(samp,p.uv));}
+float4 isolate(P p):SV_TARGET{return colored(p.uv);}
 float4 vs(uint id:SV_VertexID):SV_POSITION {float2 p=float2((id<<1)&2,id&2);return float4(p*float2(2,-2)+float2(-1,1),0,1);}
 cbuffer Fade:register(b0){float opacity;float3 padding;};
 float4 plus(float4 p:SV_POSITION):SV_TARGET{return round(tex.Load(int3(p.xy,0))*opacity*255.0)/255.0;}
@@ -112,9 +137,8 @@ static HRESULT PrepareHardwareBlend(Graphics* g){
     if(g->multiplyPixel)return S_OK;
     const char* code=CONNECT_COLOR_PASS R"(
 struct P {float4 p:SV_POSITION;float2 uv:TEXCOORD0;float opacity:TEXCOORD1;};
-Texture2D tex:register(t0);SamplerState samp:register(s0);
 struct O {float4 color:SV_Target0;float4 factor:SV_Target1;};
-O ps(P p){float4 s=colored(tex.Sample(samp,p.uv))*p.opacity;O o;o.color=s;o.factor=float4(s.rgb+(1-s.a),1);return o;}
+O ps(P p){float4 s=colored(p.uv)*p.opacity;O o;o.color=s;o.factor=float4(s.rgb+(1-s.a),1);return o;}
 )";
     ComPtr<ID3DBlob> compiled,error;
     HRESULT hr=D3DCompile(code,strlen(code),nullptr,nullptr,nullptr,"ps","ps_4_0",D3DCOMPILE_ENABLE_STRICTNESS,0,&compiled,&error);if(FAILED(hr))return hr;
