@@ -28,6 +28,8 @@ Before using or redistributing these binaries, agree to these conditions; otherw
 
 ## Upstream basis / 公式根拠
 
+- [Visual Studio Community 2026 license](https://visualstudio.microsoft.com/license-terms/vs2026-ga-community/)
+- [Visual Studio 2026 redistribution list](https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution)
 - [Visual Studio Community 2022 license, section 4](https://visualstudio.microsoft.com/license-terms/vs2022-ga-community/)
 - [Visual Studio 2022 redistribution list](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution)
 - [Microsoft C++ static deployment](https://learn.microsoft.com/en-us/cpp/windows/deployment-in-visual-cpp?view=msvc-170)

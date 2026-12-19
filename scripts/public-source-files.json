@@ -72,6 +72,10 @@
     "target": "scripts/public-gitignore"
   },
   {
+    "source": "native/Directory.Build.props",
+    "target": "native/Directory.Build.props"
+  },
+  {
     "source": "native/Connect.Camera/Camera.cpp",
     "target": "native/Connect.Camera/Camera.cpp"
   },

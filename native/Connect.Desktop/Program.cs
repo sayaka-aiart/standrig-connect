@@ -169,8 +169,11 @@ internal static class Program
                     if(renderTest)test.StartModelRender(evaluationModel!,Path.ChangeExtension(Path.GetFullPath(reportPath),".png"),!staticRender,benchmark);
                     else if(evaluationModel == null) test.StartDiagnostic(); else test.StartModelEvaluation(evaluationModel);
                     for(int attempt=0;attempt<100&&test.Engine.Status.Ticks<3&&test.Engine.Status.Error==null;attempt++)await Task.Delay(100);
-                    // Test fixtures expose this parameter; exercise the same input boundary as future tracking.
-                    if(renderTest&&test.Engine.Status.Error==null){test.Engine.Submit(new PoseFrame(1,new Dictionary<string,double>{{"ParamAngleZ",25},{"ParamMouthOpen",1}}));for(int attempt=0;attempt<50&&test.Engine.Status.AppliedSequence!=1&&test.Engine.Status.Error==null;attempt++)await Task.Delay(20);}
+                    if(renderTest && test.Engine.Status.Error == null)
+                    {
+                        test.SubmitRenderTestPose();
+                        for(int attempt=0;attempt<50&&test.Engine.Status.AppliedSequence!=1&&test.Engine.Status.Error==null;attempt++)await Task.Delay(20);
+                    }
                     test.WindowState = FormWindowState.Minimized;
                     if(trackingTest){
                         test.Tracking!.LoadProfile(JsonSerializer.Serialize(new{format="standrig-tracking-profile",version=1,name="test",tracking=new{enabled=true,provider="manual",inputSmoothing=0,mappings=new[]{new{id="face",enabled=true,source="facePitch",parameter="ParamAngleY",scale=10,offset=0,smoothing=0,filter="ema"}}}}));
@@ -248,11 +251,11 @@ internal sealed partial class MainWindow : Form
             lock (faceInputGate)
                 if (perfectSyncReceiver == null) Volatile.Read(ref Tracking)?.SubmitCamera(inputs);
         };
-        Text = "StandRig Connect — Native Preview"; ClientSize = new Size(600, 430); MinimumSize=new Size(600,400);
+        Text = $"StandRig Connect v{Application.ProductVersion}"; ClientSize = new Size(600, 430); MinimumSize=new Size(600,400);
         ShowInTaskbar = !testing;
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll=true, Padding = new Padding(20) };
         panel.Controls.Add(new Label { Text = "StandRig Connect", AutoSize = true, Font = new Font(Font.FontFamily, 18) });
-        panel.Controls.Add(new Label { Text = "ネイティブ開発版。内包PNG・ArtMesh・画像・マスクの通常合成に対応。カメラ入力・Spout2送信に対応。", AutoSize = true });
+        panel.Controls.Add(new Label { Text = "内包PNG・ArtMesh・画像・マスクの通常合成に対応。カメラ入力・Spout2送信に対応。", AutoSize = true });
         var diagnostics = new MenuStrip();
         var diagnosticMenu = new ToolStripMenuItem("診断（開発用）");
         diagnostics.Items.Add(diagnosticMenu);
@@ -464,6 +467,13 @@ internal sealed partial class MainWindow : Form
     internal void EnableDemo()=>Volatile.Write(ref demoEnabled,1);
     internal void SendMotion(MotionAction action,string? json=null){if(Motion==null||!Engine.Status.Running)throw new InvalidOperationException("先にモデルのD3D描画を開始してください");Motion.Submit(action,json);}
     private MotionPlayback RequireMotion(){if(Motion==null||!Engine.Status.Running)throw new InvalidOperationException("先にモデルのD3D描画を開始してください");return Motion;}
+    internal void SubmitRenderTestPose()
+    {
+        // Follow the loaded model's mouth convention, as the motion demo does.
+        var parameters = parameterControl.Snapshot().Parameters;
+        var mouth = parameters.Any(p => p.Id == "ParamMouthOpen") ? "ParamMouthOpen" : "ParamMouthOpenY";
+        Engine.Submit(new PoseFrame(1, new Dictionary<string,double> { ["ParamAngleZ"] = 25, [mouth] = 1 }));
+    }
     internal void StartModelEvaluation(string path)
     {
         if(!Engine.Stop(TimeSpan.FromSeconds(2))) throw new InvalidOperationException("Previous worker did not stop");
