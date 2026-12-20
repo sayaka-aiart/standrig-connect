@@ -1,6 +1,6 @@
-# StandRig Connect
+# StandRig Connect 0.3.2
 
-[**Download v0.3.1 for Windows**](https://github.com/sayaka-aiart/standrig-connect/releases/tag/v0.3.1) · **A Windows tracking and streaming app** · [日本語](README.md)
+[**Windows downloads**](https://github.com/sayaka-aiart/standrig-connect/releases) · **A Windows tracking and streaming app** · [日本語](README.md)
 
 Animate models made in [StandRig](https://github.com/sayaka-aiart/StandRig) with a camera and send output to OBS. Once you export a `.srig` model with embedded images, Connect can play it without running StandRig, a browser or Python. Model evaluation uses embedded V8 internally.
 
@@ -29,9 +29,15 @@ Optional upper-body tracking estimates shoulder yaw and roll. Body pitch uses sh
 
 Connect contains its own receiver implementations based on the published iFacialMocap UDP and VMC protocols. Obtain iFacialMocap and VBridger separately and follow the terms of the apps you use. [iFacialMocap developer specification](https://www.ifacialmocap.com/for-developer/) · [iFacialMocap terms FAQ](https://www.ifacialmocap.com/q-a/) · [VBridger EULA](https://store.steampowered.com//eula/1898830_eula_0) · [VMC Protocol](https://protocol.vmc.info/english)
 
+## Playing models created in StandRig 0.3.2
+
+Export the adjusted head poses to play back hair volume, tied locks and hat or accessory motion. Connect also applies per-axis blend limits, constraints shared across parts, and each Glue stitch's individual influence and pinned endpoint.
+
+Use StandRig and Connect 0.3.2 or newer for models with these constraints or per-stitch settings. If an older export lost strength values, export again from the original workspace. Existing models remain readable. See [model formats](docs/MODEL-FORMATS.md).
+
 ## Using the Windows ZIP
 
-Download `StandRig-Connect-0.3.1-win-x64.zip` from [GitHub Releases](https://github.com/sayaka-aiart/standrig-connect/releases/tag/v0.3.1) and extract the entire archive into a writable folder.
+Download the Windows x64 ZIP from [GitHub Releases](https://github.com/sayaka-aiart/standrig-connect/releases) and extract the entire archive into a writable folder.
 
 1. Install Microsoft's .NET 8 Desktop Runtime and ASP.NET Core 8 Runtime, both x64.
 2. Run `Setup-Runtime.cmd` for playback, or `Setup-Tracking.cmd` for camera tracking. The latter installs V8 plus face and upper-body inference.

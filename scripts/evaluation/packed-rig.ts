@@ -14,7 +14,7 @@ function vertexOrder(vertices:any[]){
 }
 export function unpackModel(value:any,maximumOffsets=8_000_000):any {
  if(!Number.isSafeInteger(maximumOffsets)||maximumOffsets<0||maximumOffsets>8_000_000)throw Error('Invalid packed offset budget');
- if(value?.format==='standrig-bundle'){if(value.version!==1)throw Error('Unsupported model bundle version');value=value.rig;}
+ if(value?.format==='standrig-bundle'){if(value.version!==1&&value.version!==2)throw Error('Unsupported model bundle version');value=value.rig;}
  if(value?.format!=='standrig-packed')return value;
  if(value.version!==1||!value.rig||!Array.isArray(value.rig.parts))throw Error('Unsupported packed model');
  let expanded=0;

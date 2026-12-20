@@ -1,6 +1,6 @@
-# StandRig Connect
+# StandRig Connect 0.3.2
 
-[**v0.3.1 Windows版ZIPを入手**](https://github.com/sayaka-aiart/standrig-connect/releases/tag/v0.3.1) · **トラッキング・配信用Windowsアプリ** · [English](README.en.md)
+[**Windows版の配布一覧**](https://github.com/sayaka-aiart/standrig-connect/releases) · **トラッキング・配信用Windowsアプリ** · [English](README.en.md)
 
 [StandRig](https://github.com/sayaka-aiart/StandRig)で作ったモデルを、カメラで動かしてOBSへ出力します。画像込みモデル（.srig）を書き出した後は、StandRig本体・ブラウザ・Pythonの起動は不要です。内部のモデル評価には組み込みV8を使用します。
 
@@ -29,9 +29,15 @@
 
 Connectには、iFacialMocapの公開UDP仕様とVMC Protocolに基づく独自の受信実装が入っています。送信元のiFacialMocapやVBridgerは別途入手し、各アプリの利用条件に従ってください。[iFacialMocapの開発者向け仕様](https://www.ifacialmocap.com/for-developer/japanese/) · [iFacialMocapの利用条件FAQ](https://www.ifacialmocap.com/q-a/) · [VBridger EULA](https://store.steampowered.com//eula/1898830_eula_0) · [VMC Protocol](https://protocol.vmc.info/)
 
+## StandRig 0.3.2 で作ったモデル
+
+頭部XYの「髪の立体感」で調整した前髪・後頭部、ツインテールや帽子の動きは、書き出した `.srig` から再生できます。複数パーツにまたがるブレンド制約、軸ごとの変形量の上限、Glueで縫い合わせる頂点ごとの強さや固定側も反映します。
+
+ブレンド制約やGlueの個別設定を使うモデルは、StandRig 0.3.2以上で書き出し、Connect 0.3.2以上で開いてください。旧版の書き出しで失われた強度は、元の編集データから再度書き出す必要があります。従来のモデルはそのまま開けます。[対応形式](docs/MODEL-FORMATS.md)
+
 ## 配布ZIPについて
 
-[GitHub Releases](https://github.com/sayaka-aiart/standrig-connect/releases/tag/v0.3.1) の `StandRig-Connect-0.3.1-win-x64.zip` をダウンロードし、書き込み可能なフォルダーにすべて展開します。
+[GitHub Releases](https://github.com/sayaka-aiart/standrig-connect/releases) の Windows x64用ZIP をダウンロードし、書き込み可能なフォルダーにすべて展開します。
 
 1. Microsoft公式の.NET 8 Desktop RuntimeとASP.NET Core 8 Runtime（両方x64）を導入します。
 2. 再生のみなら `Setup-Runtime.cmd`、カメラ追従も使うなら `Setup-Tracking.cmd` を実行します。後者はV8と顔・上半身推論をまとめて導入します。

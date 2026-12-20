@@ -15,12 +15,12 @@ public static class ModelDocument
     private const string PngPrefix="data:image/png;base64,";
     private static readonly JsonWriterOptions WriterOptions=new(){Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
     private static bool Envelope(JsonElement root,string name)=>root.ValueKind==JsonValueKind.Object&&root.TryGetProperty("format",out var format)&&format.ValueKind==JsonValueKind.String&&format.GetString()==name;
-    private static JsonElement Inner(JsonElement root){
-        if(!root.TryGetProperty("version",out var version)||version.ValueKind!=JsonValueKind.Number||!version.TryGetInt32(out int v)||v!=1||!root.TryGetProperty("rig",out var rig)||rig.ValueKind!=JsonValueKind.Object)throw new InvalidDataException("Unsupported model envelope");return rig;
+    private static JsonElement Inner(JsonElement root, int maxVersion){
+        if(!root.TryGetProperty("version",out var version)||version.ValueKind!=JsonValueKind.Number||!version.TryGetInt32(out int v)||v<1||v>maxVersion||!root.TryGetProperty("rig",out var rig)||rig.ValueKind!=JsonValueKind.Object)throw new InvalidDataException("Unsupported model envelope");return rig;
     }
     public static JsonElement RigRoot(JsonElement root){
-        if(Envelope(root,"standrig-bundle"))root=Inner(root);
-        if(Envelope(root,"standrig-packed"))root=Inner(root);
+        if(Envelope(root,"standrig-bundle"))root=Inner(root,2);
+        if(Envelope(root,"standrig-packed"))root=Inner(root,1);
         else if(root.ValueKind==JsonValueKind.Object&&root.TryGetProperty("format",out _))throw new InvalidDataException("Unsupported model format");
         if(root.ValueKind!=JsonValueKind.Object||!root.TryGetProperty("schemaVersion",out var schema)||schema.ValueKind!=JsonValueKind.String||!root.TryGetProperty("parts",out var parts)||parts.ValueKind!=JsonValueKind.Array||!root.TryGetProperty("assets",out var assets)||assets.ValueKind!=JsonValueKind.Array)throw new InvalidDataException("Invalid rig document");
         return root;
@@ -28,7 +28,7 @@ public static class ModelDocument
     public static string Normalize(string json){
         if(Encoding.UTF8.GetByteCount(json)>MaxModelBytes)throw new InvalidDataException("Model exceeds 384 MiB limit");
         using var document=JsonDocument.Parse(json);var payload=document.RootElement;
-        if(Envelope(payload,"standrig-bundle"))payload=Inner(payload);
+        if(Envelope(payload,"standrig-bundle"))payload=Inner(payload,2);
         RigRoot(payload);
         return Envelope(document.RootElement,"standrig-bundle")?payload.GetRawText():json;
     }

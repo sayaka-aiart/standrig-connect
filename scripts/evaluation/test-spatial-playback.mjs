@@ -159,3 +159,52 @@ assert.equal(render(0,{X:1},{physics:false}).values.Bend,0);
 chain.xpbd.spatial.outputs[1].parameter='Main';
 assert.throws(()=>load(rig),/invalid XPBD/);
 console.log('PASS part Warp, neck shadow, UV lighting, XPBD outputs, reset and rejected frames');
+
+// A rule's driver or peer can change while the local shape parameter is stationary.
+const testRig=structuredClone(fixture);
+const owner=testRig.parts[0],local=owner.artMesh;
+local.bindings=[];local.multiBindings=[];
+local.blendShapes=[{id:'blink',parameter:'X',neutralInput:0,targetInput:1,additive:true,offsets:[{vertexId,x:8,y:4}]}];
+local.constraints=[{id:'lid',enabled:true,channel:'x',shapeIds:['blink'],parameter:'Y',curve:[{input:0,limit:.25},{input:1,limit:1}]}];
+const loadExtended=rig=>load({format:'standrig-bundle',version:2,rig});
+loadExtended(testRig);
+for(const [Y,x] of [[0,2],[1,8],[.5,5],[0,2]]){
+ assert.deepEqual([vertex({X:1,Y}).x,vertex({X:1,Y}).y],[x,4]);
+ render(0,{X:1,Y},{physics:false});
+ assert.deepEqual(Array.from(api.renderVertices().slice(0,2)),[x,4]);
+}
+assert.throws(()=>load({format:'standrig-bundle',version:3,rig:testRig}));
+assert.equal(vertex({X:1,Y:1}).x,8);
+delete local.constraints;
+owner.id='a';
+const peer=structuredClone(owner);peer.id='b';peer.drawOrder=owner.drawOrder+1;
+peer.artMesh.blendShapes[0].id='other';peer.artMesh.blendShapes[0].parameter='Y';
+testRig.parts=[owner,peer];
+const link={owners:['a','b'],shapes:testRig.parts.map(p=>({...p.artMesh.blendShapes[0],offsets:[]})),localRules:[],
+ rules:[{id:'shared',enabled:true,group:'total',total:1,shapeIds:['blink','other']}]};
+for(const p of testRig.parts)p.artMesh.linkedBlend=link;
+loadExtended(testRig);
+for(const [Y,x] of [[0,8],[1,4],[0,8]])assert.equal(vertex({X:1,Y}).x,x);
+const stale=structuredClone(testRig);
+stale.parts[1].artMesh.blendShapes[0].targetInput=.5;
+assert.throws(()=>loadExtended(stale),/stale blend inputs/);
+assert.equal(vertex({X:1,Y:1}).x,4,'a failed load must preserve the previous model');
+for(const p of testRig.parts){delete p.artMesh.linkedBlend;p.artMesh.blendShapes=[];}
+peer.transform.x=owner.transform.x+8;
+const pair=(index,influence,pin)=>({a:local.vertices[index].id,b:local.vertices[index].id,influence,pin});
+testRig.glue=[{id:'join',name:'join',status:'active',enabled:true,mode:'stitch',partAId:'a',partBId:'b',
+ strength:1,weightA:1,weightB:1,priority:0,vertexPairs:[pair(0,.5,'a'),pair(1,0,'a'),pair(2,1,'b')],
+ blendShapes:[{id:'fade',kind:'glue',glueId:'join',parameter:'Y',neutralInput:0,targetInput:1,strength:-.5}]}];
+loadExtended(testRig);
+for(const Y of [0,.5,1,0]){
+ const packet=render(0,{X:0,Y},{physics:false});
+ const frame=api.renderVertices(),position=(id,index)=>frame[packet.geometry.meshes.find(m=>m.partId===id).vertexOffset+4*index];
+ const scale=1-.5*Y;
+ for(const [i,weight] of [[0,.5],[1,0],[2,1]]){
+  const a=position('a',i),b=position('b',i);
+  assert.ok(Math.abs((b-a)-8*(1-scale*weight))<1e-4,'stitch '+i+' Y='+Y);
+  const fixed=i===2?b:a;
+  assert.ok(Math.abs(fixed-local.vertices[i].x-(i===2?peer:owner).transform.x)<1e-4);
+ }
+}
+console.log('PASS v2 local/linked blend constraints, cache updates, animated stitches, pins and mixed influence');

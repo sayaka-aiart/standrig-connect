@@ -5,10 +5,11 @@ internal static class ModelDocumentChecks
     public static void Run(){
         const string rig="""{"schemaVersion":"0.1.0","name":"reader","parts":[],"assets":[{"id":"a","type":"image","src":"data:image/png;base64,AAAA","width":1,"height":1}],"parameters":[],"stage":{"width":1,"height":1}}""";
         string bundle="{\"format\":\"standrig-bundle\",\"version\":1,\"rig\":"+rig+"}";
-        if(ModelDocument.Normalize(rig)!=rig||ModelDocument.Normalize(bundle)!=rig)throw new Exception("Model envelope changed rig");
+        string extended=bundle.Replace("\"version\":1","\"version\":2");
+        if(ModelDocument.Normalize(rig)!=rig||ModelDocument.Normalize(bundle)!=rig||ModelDocument.Normalize(extended)!=rig)throw new Exception("Model envelope changed rig");
         using var eval=JsonDocument.Parse(ModelDocument.EvaluationJson(bundle));
         if(eval.RootElement.GetProperty("assets")[0].GetProperty("src").GetString()!="embedded:png"||eval.RootElement.GetProperty("assets")[0].GetProperty("width").GetInt32()!=1)throw new Exception("Evaluation asset metadata changed");
-        foreach(string bad in new[]{"[]","{}",bundle.Replace("standrig-bundle","unknown"),bundle.Replace("\"version\":1","\"version\":2"),bundle.Replace("\"rig\":"+rig,"\"rig\":null")}){
+        foreach(string bad in new[]{"[]","{}",bundle.Replace("standrig-bundle","unknown"),bundle.Replace("\"version\":1","\"version\":3"),extended.Replace("standrig-bundle","standrig-packed"),bundle.Replace("\"rig\":"+rig,"\"rig\":null")}){
             bool rejected=false;try{ModelDocument.Normalize(bad);}catch(InvalidDataException){rejected=true;}if(!rejected)throw new Exception("Invalid bundle accepted");
         }
         string path=Path.GetTempFileName();
@@ -27,7 +28,7 @@ internal static class ModelDocumentChecks
         File.WriteAllText(metadataPath,JsonSerializer.Serialize(payload with{ModelFile="../escape.srig"}));
         bool pathRejected=false;try{store.Load(slot.Id);}catch(InvalidDataException){pathRejected=true;}if(!pathRejected)throw new Exception("Slot model path escape accepted");
         File.WriteAllText(metadataPath,metadata);if(store.Load(slot.Id).ModelJson!=rig)throw new Exception("Model restore failed");
-        Console.WriteLine("PASS raw rig, bundle v1, metadata-only evaluation, malformed envelope and bounded file reader");
+        Console.WriteLine("PASS raw rig, bundle v1/v2, metadata-only evaluation, malformed envelope and bounded file reader");
         Console.WriteLine("PASS legacy slot read, v2 model integrity, path validation and restoration");
     }
     public static void RunFile(string path,string directory){
