@@ -37,12 +37,7 @@ const preparedMesh={name:'native-prepared-artmesh',enforce:'pre',transform(code,
   if(!code.includes('return structuredClone(value)'))throw Error('Pinned motion clone contract changed');
   return code.replace('return structuredClone(value)','return JSON.parse(JSON.stringify(value))');
  }
- if(id.replaceAll('\\','/').endsWith('/packages/core/src/extendedBlendShape.ts')){
-  const loop='for (const point of result.controlPoints) for(const binding of (point.bindings??[]).slice(0,16)) {';
-  if(code.split(loop).length!==2)throw Error('Pinned shared warp loop changed');
-  return "import { applyLinearControls } from '@connect/linear-controls';\n"+
-   code.replace(loop,'if (!applyLinearControls(field, result.controlPoints, values)) '+loop);
- }
+ // Shared warp preparation now lives in the pinned core and uses its per-model cache.
  if(!id.replaceAll('\\','/').endsWith('/packages/core/src/artMesh.ts'))return;
  const start=code.indexOf('export function resolveArtMesh('),end=code.indexOf('export function isValidArtMesh(',start);
  if(start<0||end<0)throw Error('Pinned ArtMesh resolver boundary changed');
@@ -58,10 +53,11 @@ const preparedMesh={name:'native-prepared-artmesh',enforce:'pre',transform(code,
  const preparation=`const keyOffsets=new WeakMap<object,Map<string,{x:number;y:number}>>();\n${offsetBuilder}\nfunction offsetsForKey(key:RigArtMeshBinding["keys"][number]){let result=keyOffsets.get(key);if(!result){result=buildKeyOffsets(key);keyOffsets.set(key,result);}return result;}\n${sampler}`;
  // New cores extract this body from resolveArtMeshInternal, whose optional
  // diagnostic hook is not a parameter of the prepared native resolver.
- const blendLoop='for (const shape of mesh.blendShapes ?? []) {';
- if(body.split(blendLoop).length!==2)throw Error('Pinned ArtMesh blend loop changed');
- const preparedBody=body.slice(0,-1).replace(blendLoop,'if (!blend?.(offsets, values)) '+blendLoop);
- const factory=`\nimport { prepareBlends } from '@connect/prepared-blends';\nexport function prepareNativeArtMeshResolver(part: RigPart,width:number,height:number) {\n const mesh=part.artMesh;\n if(!mesh?.enabled || !isValidArtMesh(mesh,width,height)) return (_values:ParameterValues)=>undefined;\n${preparation}\n const blend = prepareBlends(mesh);\n return (values:ParameterValues):ResolvedArtMesh|undefined=>{\n const onStage=undefined;\n${preparedBody}\n };\n}\n`;
+ // The core evaluates local and cross-part constraints before the additive fast path.
+ const cached='const blend = evaluationCache()?.get("artmesh-additive-shapes", mesh, () => prepareAdditiveShapes(mesh));';
+ if(body.split(cached).length!==2 || !body.includes('constrainedWeights(mesh,values)'))throw Error('Pinned ArtMesh blend dispatch changed');
+ const preparedBody=body.slice(0,-1).replace(cached,'');
+ const factory=`\nimport { prepareBlends } from '@connect/prepared-blends';\nexport function prepareNativeArtMeshResolver(part: RigPart,width:number,height:number) {\n const mesh=part.artMesh;\n if(!mesh?.enabled || !isValidArtMesh(mesh,width,height)) return (_values:ParameterValues)=>undefined;\n${preparation}\n const blend = mesh.constraints?.length || mesh.linkedBlend ? undefined : prepareBlends(mesh);\n return (values:ParameterValues):ResolvedArtMesh|undefined=>{\n const onStage=undefined;\n${preparedBody}\n };\n}\n`;
  return code+factory;
 }};
 await build({configFile:false,logLevel:'warn',plugins:[preparedMesh],define:{__VERTEX_WASM__:JSON.stringify(vertexWasm)},resolve:{alias:{'@connect':path.join(root,'scripts/evaluation'),'@core':path.join(vendor,'packages/core/src'),'@standrig/core':path.join(vendor,'packages/core/src'),'@facial-runtime':path.join(vendor,'packages/runtime/src/facial.ts'),'@physics-stepping':path.join(vendor,'packages/runtime/src/physicsStepping.ts')}},build:{target:'es2022',minify:false,emptyOutDir:false,outDir:output,lib:{entry:path.join(root,'scripts/evaluation/entry.ts'),name:'StandRigEvaluation',formats:['iife'],fileName:()=> 'evaluator.js'}}});

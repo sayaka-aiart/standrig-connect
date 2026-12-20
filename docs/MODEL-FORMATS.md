@@ -1,7 +1,10 @@
 # Model format compatibility
 
-Connect reads legacy RigDocument JSON, `standrig-bundle` v1, `standrig-packed`
-v1, and bundle v1 containing a packed rig. Packed offsets stay compact through
+Connect reads legacy RigDocument JSON, `standrig-bundle` v1 and v2, and `standrig-packed` v1. Either bundle can contain a packed rig. StandRig 0.3.2 uses bundle v2 for active local or shared blend constraints and per-pair Glue influence or pins. Older readers reject these files before playback. Other models retain the v1 envelope.
+
+The evaluator follows the local and linked shape parameters and every rule's control parameter. It applies each stitch's multiplier after evaluating animated Glue strength. A pin holds the chosen endpoint in place.
+
+Packed offsets stay compact through
 managed metadata and slot storage. At the embedded V8 evaluation boundary an
 adapter validates topology, ordered vertex IDs, indices, lengths, finite values
 and an eight-million packed-offset budget, then restores the evaluator's

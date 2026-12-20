@@ -1,3 +1,4 @@
+import { checkRules, validateLinks } from '@core/blendRules';
 import { migrateRigDocument } from '@core/migration';
 import { independentSamples, validStrandChain } from '@core/strandPhysics';
 import { blendColorIssues } from '@core/blendColors';
@@ -73,6 +74,7 @@ export function load(json:string){
  for(const part of next.parts){
   if(ids.has(part.id))throw Error('duplicate part');
   ids.add(part.id);
+  if(part.artMesh?.constraints?.length)checkRules(part.artMesh,parameterIds);
   const colors=part.blendColors;
   if(colors?.keyforms?.some(k=>k?.toneMap!==undefined)){
    const errors=blendColorIssues(colors,parameterIds);
@@ -84,6 +86,7 @@ export function load(json:string){
   if(chain.enabled && chain.xpbd!==undefined && (!validStrandChain(chain,parameterIds)||!independentSamples(next,chain)))
    throw Error('invalid XPBD settings on '+chain.id);
  }
+ validateLinks(next.parts,parameterIds);
  const nextFacial=new FacialController(next);
  const nextRedirects=trackingRedirects(next);
  // Complete parse/validation before replacing the current evaluation session.
@@ -180,7 +183,13 @@ function cachedMesh(part:any,asset:any,values:any){
  let entry=meshCache.get(part.id);
  if(!entry){
   const mesh=part.artMesh,list=(v:any)=>Array.isArray(v)?v:[];
-  const parameters=[...new Set([...list(mesh?.bindings).map(b=>b?.parameter),...list(mesh?.multiBindings).flatMap(b=>list(b?.parameters)),...list(mesh?.blendShapes).map(b=>b?.parameter)])];
+  // A cap or a shared total can move this mesh even while its own keys stay still.
+  const link=mesh?.linkedBlend;
+  const parameters=[...new Set([
+   ...list(mesh?.bindings).map(b=>b?.parameter),...list(mesh?.multiBindings).flatMap(b=>list(b?.parameters)),
+   ...list(mesh?.blendShapes).map(b=>b?.parameter),...list(link?.shapes).map(b=>b?.parameter),
+   ...[...list(mesh?.constraints),...list(link?.localRules),...list(link?.rules)].map(r=>r?.parameter)
+  ].filter(id=>typeof id==='string'))];
   entry={parameters,previous:null,mesh:undefined,resolve:prepareNativeArtMeshResolver(part,asset.width,asset.height)};meshCache.set(part.id,entry);
  }
  const current=entry.parameters.map((id:string)=>values[id]);

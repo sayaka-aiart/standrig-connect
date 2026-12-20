@@ -37,7 +37,7 @@ The original source commit and generated hash are recorded in scripts/evaluation
 npm ci
 # Use a separate checkout. Do not reuse a working model project.
 git clone https://github.com/sayaka-aiart/StandRig.git workspace/standrig-source
-git -C workspace/standrig-source checkout --detach 331ba5c708fad31c47245c9cf1200dd2766d51d4
+git -C workspace/standrig-source checkout --detach 44af799c5c5e533b2ce895eed1d1c0be6333311b
 node scripts/build-evaluator.mjs workspace/standrig-source
 ```
 

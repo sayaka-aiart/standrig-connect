@@ -1,11 +1,11 @@
 {
   "repository": "https://github.com/sayaka-aiart/StandRig.git",
-  "commit": "331ba5c708fad31c47245c9cf1200dd2766d51d4",
+  "commit": "44af799c5c5e533b2ce895eed1d1c0be6333311b",
   "adapterContract": 1,
   "packedOffsetsAdapter": {
     "version": 1,
-    "sha256": "f2648db92085e0ec38a74d721c8d9c29c4e06cef7786d9a7d523bac4c468863a"
+    "sha256": "40e0c4b126a8374d043d36e6865ab16a31d414b24cf6dbab3156f3d3c98b9a38"
   },
-  "sha256": "a4d3652639c529041df1578c478280e4d025bbf2fa539dc572624137f4348829",
-  "bytes": 399606
+  "sha256": "ba46d8db76bd9e98039df011cba6ecb3ee4828246ab5bf23bfc641e77c3ce927",
+  "bytes": 407872
 }

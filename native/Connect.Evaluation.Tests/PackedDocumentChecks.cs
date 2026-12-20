@@ -18,6 +18,8 @@ internal static class PackedDocumentChecks
             if(!actual.Vertices.SequenceEqual(expected.Vertices)||!actual.Indices.SequenceEqual(expected.Indices)||actual.Metadata!=expected.Metadata)throw new Exception("Packed native parity failed: "+item.GetProperty("name"));
             string bundle="{\"format\":\"standrig-bundle\",\"version\":1,\"rig\":"+packed+"}";
             evaluator.Load(bundle);if(!evaluator.Render(query).Vertices.SequenceEqual(expected.Vertices))throw new Exception("Nested bundle failed");
+            string v2=bundle.Replace("\"standrig-bundle\",\"version\":1","\"standrig-bundle\",\"version\":2");
+            evaluator.Load(v2);if(!evaluator.Render(query).Vertices.SequenceEqual(expected.Vertices))throw new Exception("Nested bundle v2 failed");
         }
         var source=JsonNode.Parse(fixtures.RootElement.GetProperty("cases")[0].GetProperty("packed").GetRawText())!;
         string directory=Path.GetFullPath(Path.Combine(Path.GetTempPath(),"connect-packed-"+Guid.NewGuid().ToString("N")));
